@@ -1,0 +1,8 @@
+OK [68769.28ms] parts=5
+- base: F=10870 WT=ok g=5 vol=0.002219 bbox=[-0.2805,-0.3275,0.001]..[0.344,0.3275,0.18]
+- lift: F=146 WT=ok vol=0.0006541 bbox=[-0.028,-0.028,0.17]..[0.028,0.028,0.5]
+- seat: F=194 WT=ok vol=0.01817 bbox=[-0.25,-0.24,0.47]..[0.25,0.24,0.555]
+- back: F=434 WT=ok vol=0.01021 bbox=[-0.2094,-0.3006,0.62]..[0.2094,-0.21,1.07]
+- spine: F=866 WT=ok vol=0.0003989 bbox=[-0.025,-0.2821,0.442]..[0.025,-0.04954,0.8002]
+render 640x480 spp=64 bounces=6 tris=15188 lights=2 threads=10 bvh=459.3ms trace=61865.8ms denoise=3305.1ms
+wrote demos/ref/office_chair.png

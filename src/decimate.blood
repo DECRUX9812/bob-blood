@@ -1,0 +1,591 @@
+namespace bob.decimate
+
+// Mesh simplification by edge collapse, cheapest first, with the quadric error
+// of Garland and Heckbert (SIGGRAPH 1997).
+// Port of reference/bob-src/src/decimate.rt.
+
+/// No corner.
+const NONE: u32 = 4294967295u32
+
+fn fmin(a: f64, b: f64) -> f64 { if b < a { b } else { a } }
+fn fmax(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+fn v3(x: f64, y: f64, z: f64) -> bob.math.V3 { bob.math.V3 { x: x, y: y, z: z } }
+fn pkey(a: u32, b: u32) -> u64 { a.to_u64() * 4294967296 + b.to_u64() }
+
+// Weighted squared distance to planes n.p + d = 0: the sums of xx xy xz yy yz zz of n n',
+// of n d, of d d, and of the weights. A quadric is [f64; 11].
+fn add(mut q: [f64; 11], r: [f64; 11]) {
+    let i: u64 = 0;
+    while i < 11 {
+        q[i] = q[i] + r[i];
+        i += 1;
+    }
+}
+
+fn blank(n: u64) -> Vec<[f64; 11]> {
+    let out = Vec.with_capacity<[f64; 11]>(n);
+    while out.len() < n {
+        out.push([0.0; 11]);
+    }
+    out
+}
+
+/// Half the gradient at p, and the value there.
+fn eval(q: [f64; 11], p: bob.math.V3) -> (bob.math.V3, f64) {
+    let b = v3(q[6], q[7], q[8]);
+    let g = v3(
+        q[0] * p.x + q[1] * p.y + q[2] * p.z,
+        q[1] * p.x + q[3] * p.y + q[4] * p.z,
+        q[2] * p.x + q[4] * p.y + q[5] * p.z,
+    ).add(b);
+    (g, fmax(g.add(b).dot(p) + q[9], 0.0))
+}
+
+struct Work {
+    /// The corners, their quadrics about `lo`, and the triangles at each; some may be gone.
+    ps: Vec<bob.math.V3>,
+    /// The first corner each one comes from: of the two it was merged from, the nearer.
+    from: Vec<u32>,
+    qs: Vec<[f64; 11]>,
+    fans: Vec<Vec<u32>>,
+    /// A triangle that is gone has one corner three times.
+    ts: Vec<[u32; 3]>,
+    /// The boxes of the triangles, and the triangles whose box met each of `n` x `n` x `n` cells
+    /// since the last index().
+    boxes: Vec<(bob.math.V3, bob.math.V3)>,
+    cells: Vec<Vec<u32>>,
+    n: u64,
+    lo: bob.math.V3,
+    ext: bob.math.V3,
+    size: f64,
+    /// The square of how far the shape may move, whether to leave out what moves it farther,
+    /// and whether anything did.
+    lim: f64,
+    keep: bool,
+    far: bool,
+}
+
+/// Makes the box hold p.
+fn grew(b: (bob.math.V3, bob.math.V3), p: bob.math.V3) -> (bob.math.V3, bob.math.V3) {
+    (b.0.min(p), b.1.max(p))
+}
+
+/// Lists that are used over and over: what `near` gave last, and the triangles that could cross.
+struct Lists {
+    fan: Vec<u32>,
+    ring: Vec<u32>,
+    near: Vec<u32>,
+    /// The edges of a pass and the keys of their costs.
+    es: Vec<u64>,
+    ks: Vec<u64>,
+}
+
+fn has(t: [u32; 3], v: u32) -> bool {
+    t[0] == v || t[1] == v || t[2] == v
+}
+
+fn Work.tri(w: Work, i: u32) -> [u32; 3] {
+    w.ts[i.to_u64()]
+}
+
+fn Work.p(w: Work, v: u32) -> bob.math.V3 {
+    w.ps[v.to_u64()]
+}
+
+/// Lists the triangles at u or v and all their corners, each one once.
+fn Work.near(w: Work, u: u32, v: u32, mut s: Lists) {
+    s.fan.clear();
+    s.ring.clear();
+    let x: u32 = u;
+    loop {
+        for i in w.fans[x.to_u64()] {
+            let t = w.tri(i);
+            if has(t, x) && (x == u || !has(t, u)) {
+                s.fan.push(i);
+                for c in t {
+                    s.ring.push(c);
+                }
+            }
+        }
+        if x == v {
+            break;
+        }
+        x = v;
+    }
+    bob.math.sort_dedup_u32(mut s.ring);
+}
+
+/// Corner c once u and v are at p.
+fn Work.moved(w: Work, c: u32, u: u32, v: u32, p: bob.math.V3) -> bob.math.V3 {
+    if c == u || c == v { p } else { w.p(c) }
+}
+
+/// Triangle i once u and v are at p.
+fn Work.at(w: Work, i: u32, u: u32, v: u32, p: bob.math.V3) -> (bob.math.V3, bob.math.V3, bob.math.V3) {
+    let t = w.tri(i);
+    let a = w.moved(t[0], u, v, p);
+    let b = w.moved(t[1], u, v, p);
+    let c = w.moved(t[2], u, v, p);
+    (a, b, c)
+}
+
+/// The box of triangle i.
+fn Work.span(w: Work, i: u32) -> (bob.math.V3, bob.math.V3) {
+    let r = w.at(i, NONE, NONE, w.lo);
+    let a = r.0;
+    let s = (a, a);
+    s = grew(s, r.1);
+    s = grew(s, r.2);
+    s
+}
+
+fn Work.cell(w: Work, p: bob.math.V3) -> (u64, u64, u64) {
+    let d = w.ext.mul(1.0 / w.n.to_f64());
+    (
+        bob.csg.cell_of(p.x, w.lo.x, d.x, w.n),
+        bob.csg.cell_of(p.y, w.lo.y, d.y, w.n),
+        bob.csg.cell_of(p.z, w.lo.z, d.z, w.n),
+    )
+}
+
+/// Lists triangle i in the cells that the box b meets, or puts the triangles there whose boxes
+/// meet b in `out`, each one once, if i is NONE.
+fn Work.grid_cells(mut w: Work, b: (bob.math.V3, bob.math.V3), i: u32, mut out: Vec<u32>) {
+    let c0 = w.cell(b.0);
+    let c1 = w.cell(b.1);
+    let x0 = c0.0;
+    let y0 = c0.1;
+    let z0 = c0.2;
+    let x1 = c1.0;
+    let y1 = c1.1;
+    let z1 = c1.2;
+    let z = z0;
+    while z <= z1 {
+        let y = y0;
+        while y <= y1 {
+            let x = x0;
+            while x <= x1 {
+                let idx = (z * w.n + y) * w.n + x;
+                if i != NONE {
+                    w.cells[idx].push(i);
+                } else {
+                    for j in w.cells[idx] {
+                        let bx = w.boxes[j.to_u64()];
+                        if bob.csg.boxes_overlap(b.0, b.1, bx.0, bx.1, 0.0) {
+                            out.push(j);
+                        }
+                    }
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    if i == NONE {
+        bob.math.sort_dedup_u32(mut out);
+    }
+}
+
+/// The unit normal of triangle i once u and v are at p, or zero if it is
+/// too thin to keep a direction, also after storing it in 32-bit floats.
+fn Work.normal(w: Work, i: u32, u: u32, v: u32, p: bob.math.V3) -> bob.math.V3 {
+    let r = w.at(i, u, v, p);
+    let e = r.1.sub(r.0);
+    let f = r.2.sub(r.0);
+    let n = e.cross(f);
+    let long = e.len2() + f.len2();
+    if n.len() <= 1e-5 * long + 1e-6 * w.size * std.f64.sqrt(long) {
+        bob.math.V3.zero()
+    } else {
+        n.norm()
+    }
+}
+
+/// Takes p for the point of least cost if it is really better.
+fn Work.offer(w: Work, q: [f64; 11], p: bob.math.V3, cur: (f64, bob.math.V3)) -> (f64, bob.math.V3) {
+    let e = eval(q, p.sub(w.lo)).1;
+    if e + w.size * w.size * q[10] * 1e-14 < cur.0 {
+        (e, p)
+    } else {
+        cur
+    }
+}
+
+/// The cost of merging u and v and the point to merge them at. An end is kept unless
+/// another point is really better, so flat and straight parts stay exact.
+fn Work.best(w: Work, u: u32, v: u32) -> (f64, bob.math.V3) {
+    let a = w.p(u);
+    let b = w.p(v);
+    let q: [f64; 11] = w.qs[u.to_u64()];
+    let qv: [f64; 11] = w.qs[v.to_u64()];
+    add(mut q, qv);
+    let len2 = b.sub(a).len2();
+    let half = a.lerp(b, 0.5);
+    let g = eval(q, half.sub(w.lo)).0;
+    // The point where the gradient is zero, by Cramer's rule.
+    let x = v3(q[0], q[1], q[2]);
+    let y = v3(q[1], q[3], q[4]);
+    let z = v3(q[2], q[4], q[5]);
+    let yz = y.cross(z);
+    let d = yz.mul(g.x).add(z.cross(x).mul(g.y)).add(x.cross(y).mul(g.z)).mul(1.0 / x.dot(yz));
+    if !(d.len2() <= len2) {
+        d = bob.math.V3.zero();
+    }
+    let out: (f64, bob.math.V3) = (1e300, a);
+    out = w.offer(q, a, out);
+    out = w.offer(q, b, out);
+    out = w.offer(q, half.sub(d), out);
+    // Where every choice is free, short edges go first.
+    (out.0 + len2 * q[10] * 1e-8, out.1)
+}
+
+/// Whether the triangles at u and v, in `s`, keep facing the same way when both move to p,
+/// and cross no others.
+fn Work.fits(mut w: Work, u: u32, v: u32, p: bob.math.V3, mut s: Lists) -> bool {
+    let fan = s.fan.clone();
+    let ring = s.ring.clone();
+    for i in fan {
+        let t = w.tri(i);
+        let a = w.normal(i, NONE, NONE, p);
+        if !(has(t, u) && has(t, v)) && a.len2() > 0.0 && a.dot(w.normal(i, u, v, p)) < 0.25 {
+            return false;
+        }
+    }
+    let b = (p, p);
+    for c in ring {
+        b = grew(b, w.moved(c, u, v, p));
+    }
+    s.near.clear();
+    w.grid_cells(b, NONE, mut s.near);
+    let eps = w.size * 1e-9;
+    let near_list = s.near.clone();
+    for j in near_list {
+        let r = w.at(j, u, v, p);
+        // Most have all of the ring on one side.
+        let n = r.1.sub(r.0).cross(r.2.sub(r.0));
+        let lo = 0.0;
+        let hi = 0.0;
+        for c in ring {
+            let d = n.dot(w.moved(c, u, v, p).sub(r.0));
+            lo = fmin(lo, d);
+            hi = fmax(hi, d);
+        }
+        let far = eps * n.len();
+        if lo < 0.0 - far && hi > far {
+            for i in fan {
+                let t = w.at(i, u, v, p);
+                if bob.csg.enters(r, t, eps) || bob.csg.enters(t, r, eps) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The numbers of triangles at u or v and of their corners, which it puts in `s`.
+fn Work.count(w: Work, u: u32, v: u32, mut s: Lists) -> (u64, u64) {
+    w.near(u, v, mut s);
+    (s.fan.len(), s.ring.len())
+}
+
+/// Merges v into u if the edge between them still has cost c, and gives the number of
+/// triangles lost: none, with nothing changed, if that would change the topology, turn a
+/// face over or, with `keep`, move the shape too far.
+fn Work.collapse(mut w: Work, u: u32, v: u32, c: u64, mut s: Lists) -> u64 {
+    let best = w.best(u, v);
+    let cost = best.0;
+    let p = best.1;
+    // The cost is the squared distance to the planes there times their weights.
+    let qu = w.qs[u.to_u64()];
+    let qv = w.qs[v.to_u64()];
+    let far = cost > w.lim * (qu[10] + qv[10]);
+    if bob.math.fkey(cost) != c || (far && w.keep) {
+        return 0;
+    }
+    // Link condition: the only corners next to both ends are the far corners of the one
+    // or two triangles on the edge, and more than a flat pair of triangles is left.
+    // A corner on an open edge has more neighbours than triangles.
+    let cu = w.count(u, u, mut s);
+    let fu = cu.0;
+    let lu = cu.1;
+    let cv = w.count(v, v, mut s);
+    let fv = cv.0;
+    let lv = cv.1;
+    let cf = w.count(u, v, mut s);
+    let f = cf.0;
+    let l = cf.1;
+    let n = fu + fv - f;
+    if n == 0 {
+        return 0;
+    }
+    if n > 2 {
+        return 0;
+    }
+    if n == 2 && lu != fu + 1 && lv != fv + 1 {
+        return 0;
+    }
+    if f < n * 3 - 1 {
+        return 0;
+    }
+    if lu + lv != l + n + 2 {
+        return 0;
+    }
+    if !w.fits(u, v, p, mut s) {
+        return 0;
+    }
+    w.far = w.far || far;
+    if p.sub(w.p(v)).len2() < p.sub(w.p(u)).len2() {
+        w.from[u.to_u64()] = w.from[v.to_u64()];
+    }
+    w.ps[u.to_u64()] = p;
+    let qu2: [f64; 11] = w.qs[u.to_u64()];
+    let qv2: [f64; 11] = w.qs[v.to_u64()];
+    let qsum = qu2;
+    add(mut qsum, qv2);
+    w.qs[u.to_u64()] = qsum;
+    w.fans[u.to_u64()].clear();
+    let fan = s.fan.clone();
+    for i in fan {
+        let t = w.tri(i);
+        let wv: [u32; 3] = if has(t, u) && has(t, v) {
+            [v, v, v]
+        } else {
+            [
+                if t[0] == v { u } else { t[0] },
+                if t[1] == v { u } else { t[1] },
+                if t[2] == v { u } else { t[2] },
+            ]
+        };
+        w.ts[i.to_u64()] = wv;
+        w.fans[u.to_u64()].push(i);
+        let b = w.span(i);
+        w.boxes[i.to_u64()] = b;
+        w.grid_cells(b, i, mut s.near);
+    }
+    n
+}
+
+/// Each side at corner u of each triangle there gives u the plane of the triangle, weighted
+/// by its area, and, if the side is open or sharp, a plane along it square to the triangle.
+fn Work.weigh(mut w: Work, u: u32, mut s: Lists) {
+    w.near(u, u, mut s);
+    let fan = s.fan.clone();
+    let j: u64 = 0;
+    while j < fan.len() * 3 {
+        let i = fan[j / 3];
+        let t = w.tri(i);
+        let c = t[j % 3];
+        j += 1;
+        if c == u {
+            continue;
+        }
+        let d = w.p(c).sub(w.p(u));
+        let n = w.normal(i, NONE, NONE, d);
+        let r = w.at(i, NONE, NONE, d);
+        w.hold(u, n, r.1.sub(r.0).cross(r.2.sub(r.0)).len());
+        let sum = bob.math.V3.zero();
+        let hard: f64 = 1e8;
+        for k in fan {
+            if has(w.tri(k), c) {
+                sum = sum.add(w.normal(k, NONE, NONE, d));
+                hard = hard * 1e-4;
+            }
+        }
+        if sum.len2() < 3.4 {
+            w.hold(u, d.cross(n), hard);
+        }
+    }
+}
+
+/// Adds the plane through corner v square to n, weighted by the square of n's length too.
+fn Work.hold(mut w: Work, v: u32, n: bob.math.V3, wt: f64) {
+    let d = 0.0 - n.dot(w.p(v).sub(w.lo));
+    let m = n.mul(wt);
+    let r: [f64; 11] = [
+        m.x * n.x,
+        m.x * n.y,
+        m.x * n.z,
+        m.y * n.y,
+        m.y * n.z,
+        m.z * n.z,
+        m.x * d,
+        m.y * d,
+        m.z * d,
+        wt * d * d,
+        wt * n.len2(),
+    ];
+    let cur: [f64; 11] = w.qs[v.to_u64()];
+    add(mut cur, r);
+    w.qs[v.to_u64()] = cur;
+}
+
+/// Lists the triangles that are left at their corners and in the grid.
+fn Work.index(mut w: Work) {
+    let n: u32 = 0u32;
+    w.boxes.clear();
+    w.n = 1;
+    while w.n < 48 && w.n * w.n * w.n < w.ts.len() {
+        w.n += 1;
+    }
+    w.cells = bob.math.lists(w.n * w.n * w.n);
+    w.fans = bob.math.lists(w.ps.len());
+    let none: Vec<u32> = Vec.new();
+    let i: u64 = 0;
+    while i < w.ts.len() {
+        let t = w.ts[i];
+        if t[0] != t[1] && t[1] != t[2] && t[2] != t[0] {
+            w.ts[n.to_u64()] = t;
+            let ci: u64 = 0;
+            while ci < 3 {
+                w.fans[t[ci].to_u64()].push(n);
+                ci += 1;
+            }
+            let b = w.span(n);
+            w.boxes.push(b);
+            w.grid_cells(b, n, mut none);
+            n += 1u32;
+        }
+        i += 1;
+    }
+    w.ts.truncate(n.to_u64());
+}
+
+/// Goes over the edges from the cheapest until at most `goal` triangles are left. After
+/// the first part of them it sorts them again, as long as that helps. True if it is stuck.
+fn Work.run(mut w: Work, goal: u64) -> bool {
+    let s = Lists {
+        fan: Vec.new<u32>(),
+        ring: Vec.new<u32>(),
+        near: Vec.new<u32>(),
+        es: Vec.new<u64>(),
+        ks: Vec.new<u64>(),
+    };
+    w.index();
+    let i: u64 = 0;
+    while i < w.ps.len() {
+        w.weigh(i.to_u32(), mut s);
+        i += 1;
+    }
+    let start: u64 = 0;
+    let left: u64 = w.ts.len();
+    while left > goal && left != start {
+        start = left;
+        s.es.clear();
+        s.ks.clear();
+        let u: u32 = 0u32;
+        while u.to_u64() < w.ps.len() {
+            w.near(u, u, mut s);
+            let ring = s.ring.clone();
+            for c in ring {
+                if c > u {
+                    s.es.push(pkey(u, c));
+                    s.ks.push(bob.math.fkey(w.best(u, c).0));
+                }
+            }
+            u += 1u32;
+        }
+        let n: u64 = 0;
+        let order = bob.math.sort_order(s.ks.view_of());
+        for oi in order {
+            if left <= goal || (left < start && n > s.es.len() / 4) {
+                break;
+            }
+            let e = s.es[oi];
+            let c = s.ks[oi];
+            let eu = (e >> 32).to_u32();
+            let ev = (e & 4294967295u64).to_u32();
+            let lost = w.collapse(eu, ev, c, mut s);
+            if lost < left {
+                left = left - lost;
+            } else {
+                left = 0;
+            }
+            n += 1;
+        }
+        w.index();
+    }
+    left > goal
+}
+
+/// Simplifies `m` to at most `faces` triangles, or to `ratio` of them if that is NaN; if both
+/// are, to half of them, but only as far as the shape stays (to 0.3% of its size, 5% of its
+/// volume). Leaves `m` as it is when it has no more than that. Gives whether it stopped before
+/// that and whether the shape is not the same any more, and `from` gets, for each corner, the
+/// one of before that it comes from.
+pub fn decimate(mut m: bob.mesh.Mesh, ratio: f64, faces: f64, mut from: Vec<u32>) -> Result<(bool, bool), str> {
+    let keep = std.f64.is_nan(ratio) && std.f64.is_nan(faces);
+    let rat: f64 = if std.f64.is_nan(ratio) { 0.5 } else { ratio };
+    let box = m.bbox();
+    let lo = box.0;
+    let hi = box.1;
+    let size = hi.sub(lo).len();
+    if !(rat > 0.0 && rat <= 1.0 && (std.f64.is_nan(faces) || faces >= 0.0 && std.f64.is_finite(faces)) && size > 0.0 && std.f64.is_finite(size)) {
+        return .Err("decimate: needs a part and 0 < ratio <= 1 or faces=N");
+    }
+    let mesh = m.tri_mesh();
+    let ps = mesh.0;
+    let ts = mesh.1;
+    let goal_raw: f64 = if std.f64.is_nan(faces) {
+        std.f64.round(fmax(rat, 0.05) * ts.len().to_f64())
+    } else {
+        faces
+    };
+    let goal = bob.conv.sat_u64(fmax(goal_raw, 4.0));
+    let qs = blank(ps.len());
+    let g = Work {
+        from: bob.math.iota32(ps.len().to_u32()),
+        ps: ps,
+        qs: qs,
+        fans: Vec.new<Vec<u32>>(),
+        ts: ts,
+        boxes: Vec.new<(bob.math.V3, bob.math.V3)>(),
+        cells: Vec.new<Vec<u32>>(),
+        n: 1,
+        lo: lo,
+        ext: hi.sub(lo).max(bob.math.V3.splat(1e-9)),
+        size: size,
+        lim: size * size * (if keep { 1e-5 } else { 1e-4 }),
+        keep: keep,
+        far: false,
+    };
+    let n = g.ts.len();
+    let stuck = n > goal && g.run(goal);
+    let lost = false;
+    if g.ts.len() < n {
+        let old = m.clone();
+        let fi: u64 = 0;
+        while fi < g.from.len() {
+            if !g.fans[fi].is_empty() {
+                from.push(g.from[fi]);
+            }
+            fi += 1;
+        }
+        m.faces.clear();
+        for t in g.ts {
+            m.tri(t[0], t[1], t[2]);
+        }
+        std.mem.swap(mut m.verts, mut g.ps);
+        bob.csg.drop_unused(mut m);
+        if g.far {
+            lost = true;
+        } else {
+            let old_vol = old.volume();
+            let new_vol = m.volume();
+            if std.f64.abs(new_vol - old_vol) > 0.05 * std.f64.abs(old_vol) && bob.mesh.is_watertight(old) {
+                lost = true;
+            }
+        }
+        if lost && keep {
+            // Thin all over, so that little is much.
+            m = old;
+            from = bob.math.iota32(m.verts.len().to_u32());
+            stuck = true;
+            lost = false;
+        }
+    } else {
+        std.mem.swap(mut from, mut g.from);
+    }
+    .Ok((stuck, lost))
+}

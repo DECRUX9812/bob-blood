@@ -1,0 +1,27 @@
+OK [35305.47ms] parts=1
+- towers: F=60 WT=ok pieces=10 vol=103684 bbox=[-51,-7,0]..[51,31,90]
+render 640x400 spp=64 bounces=6 tris=120 lights=0 threads=4 bvh=0.3ms trace=31271.9ms denoise=3759.6ms
+wrote demos/out/night_skyline.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/night_skyline.png reference/bob-src/examples/night_skyline.pipe"
+	User time (seconds): 27.09
+	System time (seconds): 0.25
+	Percent of CPU this job got: 77%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:35.31
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 24696
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 5581
+	Voluntary context switches: 4
+	Involuntary context switches: 18872
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 416
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

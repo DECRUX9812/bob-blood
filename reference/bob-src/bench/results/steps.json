@@ -1,0 +1,90 @@
+{
+ "note": "Cumulative ms from process launch. Bob and Sculta: median of 21 runs of the script cut off after each step (eval + write GLB). Blender 4.0.2: time stamps printed inside one run after each step, median of 9 runs; 'start' is when the Python script begins, 'exit' when the process ends.",
+ "parts": {
+  "gear_blank": {
+   "steps": [
+    "hub cylinder",
+    "add 16 teeth",
+    "cut the bore"
+   ],
+   "bob": [
+    1.289863997953944,
+    4.09858600323787,
+    5.069384002126753
+   ],
+   "sculta": [
+    2.4735390034038574,
+    7.926194004539866,
+    9.210160002112389
+   ],
+   "blender": {
+    "start": 393.92852783203125,
+    "steps": [
+     427.5386333465576,
+     565.6802654266357,
+     588.6907577514648
+    ],
+    "export": 684.1249465942383,
+    "exit": 775.6237983703613
+   }
+  },
+  "pipe_tee": {
+   "steps": [
+    "main pipe",
+    "add branch",
+    "cut main bore",
+    "cut branch bore"
+   ],
+   "bob": [
+    1.54020800255239,
+    3.316114001790993,
+    5.753609999374021,
+    8.859934998326935
+   ],
+   "sculta": [
+    3.068137993977871,
+    7.6543940012925304,
+    13.267700000142213,
+    17.49878300324781
+   ],
+   "blender": {
+    "start": 363.8648986816406,
+    "steps": [
+     407.8187942504883,
+     424.91984367370605,
+     447.88169860839844,
+     472.15962409973145
+    ],
+    "export": 573.8215446472168,
+    "exit": 670.6993579864502
+   }
+  },
+  "pegboard": {
+   "steps": [
+    "board",
+    "drill row 1",
+    "drill row 2"
+   ],
+   "bob": [
+    1.1753789949580096,
+    2.8793099991162308,
+    5.977724002150353
+   ],
+   "sculta": [
+    2.19953299529152,
+    9.073893997992855,
+    16.3988709973637
+   ],
+   "blender": {
+    "start": 346.91643714904785,
+    "steps": [
+     380.21326065063477,
+     416.7978763580322,
+     496.40345573425293
+    ],
+    "export": 590.3186798095703,
+    "exit": 677.978515625
+   }
+  }
+ }
+}

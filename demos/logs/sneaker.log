@@ -1,0 +1,29 @@
+OK [61394.23ms] parts=3
+- sole: F=708 WT=ok vol=0.0006856 bbox=[-0.01568,-0.05115,0]..[0.2856,0.05,0.03]
+- upper: F=1131 WT=ok vol=0.001149 bbox=[-0.008,-0.048,0.025]..[0.283,0.048,0.09658]
+- laces: F=330 WT=ok pieces=5 vol=0.000005706 bbox=[0.0975,-0.03237,0.06153]..[0.1905,0.03237,0.1065]
+render 640x480 spp=64 bounces=6 tris=4024 lights=2 threads=4 bvh=14.0ms trace=58421.2ms denoise=2835.8ms
+wrote demos/out/sneaker.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/sneaker.png reference/bob-src/examples/sneaker.pipe"
+	User time (seconds): 44.89
+	System time (seconds): 0.47
+	Percent of CPU this job got: 73%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:01.40
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 30292
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 7011
+	Voluntary context switches: 3
+	Involuntary context switches: 34583
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 184
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

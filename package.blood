@@ -1,0 +1,5 @@
+Package {
+    name: "bobblood"
+    version: "0.1.0"
+    entry: "bob.main"
+}

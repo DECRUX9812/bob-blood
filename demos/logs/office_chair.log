@@ -1,0 +1,31 @@
+OK [36251.73ms] parts=5
+- base: F=10870 WT=ok g=5 vol=0.002219 bbox=[-0.2805,-0.3275,0.001]..[0.344,0.3275,0.18]
+- lift: F=146 WT=ok vol=0.0006541 bbox=[-0.028,-0.028,0.17]..[0.028,0.028,0.5]
+- seat: F=194 WT=ok vol=0.01817 bbox=[-0.25,-0.24,0.47]..[0.25,0.24,0.555]
+- back: F=434 WT=ok vol=0.01021 bbox=[-0.2094,-0.3006,0.62]..[0.2094,-0.21,1.07]
+- spine: F=866 WT=ok vol=0.0003989 bbox=[-0.025,-0.2821,0.442]..[0.025,-0.04954,0.8002]
+render 640x480 spp=64 bounces=6 tris=15188 lights=2 threads=4 bvh=48.9ms trace=33520.9ms denoise=2441.8ms
+wrote demos/out/office_chair.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/office_chair.png reference/bob-src/examples/office_chair.pipe"
+	User time (seconds): 34.47
+	System time (seconds): 0.25
+	Percent of CPU this job got: 95%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:36.26
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 33892
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 8044
+	Voluntary context switches: 5
+	Involuntary context switches: 14809
+	Swaps: 0
+	File system inputs: 8
+	File system outputs: 160
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

@@ -1,0 +1,48 @@
+namespace bob.conv
+
+// Saturating number conversions used across the Bob port.
+// Blood's own `.to_i64()` / `.to_u64()` / `.to_u32()` casts from f64 already truncate
+// toward zero, saturate at the target's limits and give 0 for NaN; these wrappers pin
+// that behavior down under the names the ported modules call, and match Rattle's
+// Real::to_i64 (clamped at +-4.6e18) exactly.
+
+/// Truncate toward zero, clamp to +-4.6e18, NaN gives 0.
+pub fn sat_i64(x: f64) -> i64 {
+    if std.f64.is_nan(x) { return 0i64 }
+    let y: f64 = if x > 4.6e18 { 4.6e18 } else if x < -4.6e18 { -4.6e18 } else { x };
+    y.to_i64()
+}
+
+/// Truncate toward zero, clamp to 0 .. u64 max, NaN gives 0.
+pub fn sat_u64(x: f64) -> u64 {
+    if std.f64.is_nan(x) { return 0u64 }
+    if x <= 0.0 { return 0u64 }
+    x.to_u64()
+}
+
+/// Truncate toward zero, clamp to 0 .. u32 max, NaN gives 0.
+pub fn sat_u32(x: f64) -> u32 {
+    if std.f64.is_nan(x) { return 0u32 }
+    if x <= 0.0 { return 0u32 }
+    x.to_u32()
+}
+
+/// Round to nearest f32.
+pub fn sat_f32(x: f64) -> f32 {
+    x.to_f32()
+}
+
+/// u64 -> f64, rounding to nearest (as hardware and Rattle's wide conversion do).
+pub fn f64_of_u64(n: u64) -> f64 {
+    n.to_f64()
+}
+
+/// i64 -> f64, rounding to nearest.
+pub fn f64_of_i64(n: i64) -> f64 {
+    n.to_f64()
+}
+
+/// u32 -> f64, exact.
+pub fn f64_of_u32(n: u32) -> f64 {
+    n.to_f64()
+}

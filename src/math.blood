@@ -1,0 +1,733 @@
+namespace bob.math
+
+// Small linear-algebra kit: 3-vectors, 4x4 affine transforms, a deterministic RNG
+// (PCG32 + Owen-scrambled Sobol pairs), and the row-index sorting helpers Bob uses
+// everywhere. Port of reference/bob-src/src/math.rt with the Rattle `Real` wrapper
+// replaced by plain f64.
+
+@derive(Copy, Eq)
+pub struct V3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+pub fn v3(x: f64, y: f64, z: f64) -> V3 {
+    V3 { x: x, y: y, z: z }
+}
+
+/// A vector from three plain floats (same as `v3`, kept for the call graph).
+pub fn vf(x: f64, y: f64, z: f64) -> V3 {
+    V3 { x: x, y: y, z: z }
+}
+
+pub fn V3.zero() -> V3 { vf(0.0, 0.0, 0.0) }
+
+pub fn V3.splat(a: f64) -> V3 { v3(a, a, a) }
+
+pub fn V3.add(a: V3, b: V3) -> V3 {
+    v3(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+pub fn V3.sub(a: V3, b: V3) -> V3 {
+    v3(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
+pub fn V3.mul(a: V3, s: f64) -> V3 {
+    v3(a.x * s, a.y * s, a.z * s)
+}
+
+pub fn V3.hadamard(a: V3, b: V3) -> V3 {
+    v3(a.x * b.x, a.y * b.y, a.z * b.z)
+}
+
+pub fn V3.neg(a: V3) -> V3 {
+    v3(0.0 - a.x, 0.0 - a.y, 0.0 - a.z)
+}
+
+pub fn V3.dot(a: V3, b: V3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x,
+    )
+}
+
+pub fn V3.len2(a: V3) -> f64 {
+    a.dot(a)
+}
+
+pub fn V3.len(a: V3) -> f64 {
+    std.f64.sqrt(a.len2())
+}
+
+/// The unit vector along `a` (z when it is too short to have a direction).
+pub fn V3.norm(a: V3) -> V3 {
+    let l: f64 = a.len();
+    if l > 1e-300 {
+        a.mul(1.0 / l)
+    } else {
+        vf(0.0, 0.0, 1.0)
+    }
+}
+
+/// `norm`, under the other common spelling.
+pub fn V3.normalize(a: V3) -> V3 {
+    a.norm()
+}
+
+/// `norm`, inlined in Rattle for hot loops; here the same operation.
+pub fn V3.norm_in(a: V3) -> V3 {
+    a.norm()
+}
+
+pub fn V3.lerp(a: V3, b: V3, t: f64) -> V3 {
+    a.add(b.sub(a).mul(t))
+}
+
+pub fn V3.min(a: V3, b: V3) -> V3 {
+    v3(fmin(a.x, b.x), fmin(a.y, b.y), fmin(a.z, b.z))
+}
+
+pub fn V3.max(a: V3, b: V3) -> V3 {
+    v3(fmax(a.x, b.x), fmax(a.y, b.y), fmax(a.z, b.z))
+}
+
+pub fn V3.abs(a: V3) -> V3 {
+    v3(std.f64.abs(a.x), std.f64.abs(a.y), std.f64.abs(a.z))
+}
+
+pub fn V3.axis(a: V3, i: u64) -> f64 {
+    if i == 0 {
+        a.x
+    } else if i == 1 {
+        a.y
+    } else {
+        a.z
+    }
+}
+
+pub fn V3.max_comp(a: V3) -> f64 {
+    fmax(a.x, fmax(a.y, a.z))
+}
+
+pub fn V3.lum(a: V3) -> f64 {
+    0.2126 * a.x + 0.7152 * a.y + 0.0722 * a.z
+}
+
+pub fn fmin(a: f64, b: f64) -> f64 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+pub fn fmax(a: f64, b: f64) -> f64 {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+pub fn clamp(a: f64, lo: f64, hi: f64) -> f64 {
+    fmin(fmax(a, lo), hi)
+}
+
+pub const PI: f64 = 3.141592653589793;
+
+pub fn deg(a: f64) -> f64 {
+    a * PI / 180.0
+}
+
+/// Any unit vector perpendicular to n.
+pub fn perp(n: V3) -> V3 {
+    if std.f64.abs(n.x) < 0.9 {
+        n.cross(vf(1.0, 0.0, 0.0)).norm()
+    } else {
+        n.cross(vf(0.0, 1.0, 0.0)).norm()
+    }
+}
+
+/// Row-major 3x4 affine matrix.
+@derive(Copy)
+pub struct Mat {
+    pub m: [f64; 12],
+}
+
+pub const AXES: [V3; 3] = [vf(1.0, 0.0, 0.0), vf(0.0, 1.0, 0.0), vf(0.0, 0.0, 1.0)];
+
+const O: f64 = 0.0;
+const I: f64 = 1.0;
+
+/// Sine and cosine with the rounding residue at quarter turns (cos 90 degrees comes out
+/// as 6e-17) cleared, so a turn by a multiple of 90 degrees moves points exactly.
+fn sin_cos(a: f64) -> (f64, f64) {
+    let s: f64 = std.f64.sin(a);
+    let c: f64 = std.f64.cos(a);
+    let zs: f64 = if std.f64.abs(s) < 1e-15 { 0.0 } else { s };
+    let zc: f64 = if std.f64.abs(c) < 1e-15 { 0.0 } else { c };
+    (zs, zc)
+}
+
+pub fn Mat.ident() -> Mat {
+    Mat { m: [I, O, O, O, O, I, O, O, O, O, I, O] }
+}
+
+/// Alias for `ident`, the other usual spelling.
+pub fn Mat.identity() -> Mat {
+    Mat.ident()
+}
+
+pub fn Mat.translate(t: V3) -> Mat {
+    Mat { m: [I, O, O, t.x, O, I, O, t.y, O, O, I, t.z] }
+}
+
+pub fn Mat.scale(s: V3) -> Mat {
+    Mat { m: [s.x, O, O, O, O, s.y, O, O, O, O, s.z, O] }
+}
+
+pub fn Mat.rot_x(a: f64) -> Mat {
+    let sc = sin_cos(a);
+    let s: f64 = sc.0;
+    let c: f64 = sc.1;
+    Mat { m: [I, O, O, O, O, c, 0.0 - s, O, O, s, c, O] }
+}
+
+pub fn Mat.rot_y(a: f64) -> Mat {
+    let sc = sin_cos(a);
+    let s: f64 = sc.0;
+    let c: f64 = sc.1;
+    Mat { m: [c, O, s, O, O, I, O, O, 0.0 - s, O, c, O] }
+}
+
+pub fn Mat.rot_z(a: f64) -> Mat {
+    let sc = sin_cos(a);
+    let s: f64 = sc.0;
+    let c: f64 = sc.1;
+    Mat { m: [c, 0.0 - s, O, O, s, c, O, O, O, O, I, O] }
+}
+
+/// Euler XYZ in degrees (x applied first), like Blender's default.
+pub fn Mat.euler_deg(r: V3) -> Mat {
+    Mat.rot_z(deg(r.z)).mul(Mat.rot_y(deg(r.y)).mul(Mat.rot_x(deg(r.x))))
+}
+
+pub fn Mat.mul(a: Mat, o: Mat) -> Mat {
+    let out: [f64; 12] = [O; 12];
+    let i: u64 = 0;
+    while i < 3 {
+        let j: u64 = 0;
+        while j < 4 {
+            let s: f64 = a.m[i * 4] * o.m[j] + a.m[i * 4 + 1] * o.m[4 + j] + a.m[i * 4 + 2] * o.m[8 + j]
+                + (if j == 3 { a.m[i * 4 + 3] } else { 0.0 });
+            out[i * 4 + j] = s;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    Mat { m: out }
+}
+
+pub fn Mat.point(m: Mat, p: V3) -> V3 {
+    v3(
+        m.m[0] * p.x + m.m[1] * p.y + m.m[2] * p.z + m.m[3],
+        m.m[4] * p.x + m.m[5] * p.y + m.m[6] * p.z + m.m[7],
+        m.m[8] * p.x + m.m[9] * p.y + m.m[10] * p.z + m.m[11],
+    )
+}
+
+/// Alias for `point`.
+pub fn Mat.apply(m: Mat, p: V3) -> V3 {
+    m.point(p)
+}
+
+pub fn Mat.vector(m: Mat, p: V3) -> V3 {
+    v3(
+        m.m[0] * p.x + m.m[1] * p.y + m.m[2] * p.z,
+        m.m[4] * p.x + m.m[5] * p.y + m.m[6] * p.z,
+        m.m[8] * p.x + m.m[9] * p.y + m.m[10] * p.z,
+    )
+}
+
+/// Alias for `vector`.
+pub fn Mat.apply_vector(m: Mat, p: V3) -> V3 {
+    m.vector(p)
+}
+
+pub fn Mat.det(m: Mat) -> f64 {
+    m.m[0] * (m.m[5] * m.m[10] - m.m[6] * m.m[9]) - m.m[1] * (m.m[4] * m.m[10] - m.m[6] * m.m[8])
+        + m.m[2] * (m.m[4] * m.m[9] - m.m[5] * m.m[8])
+}
+
+/// Small deterministic RNG (PCG32), with a low-discrepancy mode: pixel key, sample
+/// index and the next dimension; the first `LD` dimensions of each sample come from
+/// Owen-scrambled Sobol pairs (Burley 2020).
+@derive(Copy)
+pub struct Rng {
+    pub state: u64,
+    pub inc: u64,
+    pub key: u32,
+    pub idx: u32,
+    pub dim: u32,
+    pub nxt: u32,
+    /// Per pair of dimensions, the pixel's scrambles (which don't depend on the sample):
+    /// the index shuffle, then the seeds of the first and second point.
+    pub seeds: [(u32, u32, u32); 12],
+}
+
+const LD: u32 = 24;
+
+pub fn rev32(x: u32) -> u32 {
+    std.u32.reverse_bits(x)
+}
+
+pub fn hash32(x: u32) -> u32 {
+    let a: u32 = x ^ (x >> 16);
+    let b: u32 = std.u32.wrapping_mul(a, 0x7feb_352d);
+    let c: u32 = b ^ (b >> 15);
+    let d: u32 = std.u32.wrapping_mul(c, 0x846c_a68b);
+    d ^ (d >> 16)
+}
+
+/// Laine-Karras hash of v + seed: with bits reversed around it, a nested uniform (Owen)
+/// scramble in base 2.
+fn lk(v: u32, seed: u32) -> u32 {
+    let a: u32 = std.u32.wrapping_add(v, seed);
+    let b: u32 = a ^ std.u32.wrapping_mul(a, 0x6c50_b47c);
+    let c: u32 = b ^ std.u32.wrapping_mul(b, 0xb82f_1e52);
+    let d: u32 = c ^ std.u32.wrapping_mul(c, 0xc7af_e638);
+    d ^ std.u32.wrapping_mul(d, 0x8d22_f6e6)
+}
+
+/// The scrambles of pixel `key` for dimensions d and d + 1.
+fn seeds(key: u32, d: u32) -> (u32, u32, u32) {
+    let ps: u32 = hash32(key ^ hash32(d));
+    (ps, hash32(ps), hash32(ps ^ 0x5bd1_e995))
+}
+
+pub fn Rng.new(seed: u64, stream: u64) -> Rng {
+    let inc: u64 = (stream << 1) | 1u64;
+    let key: u32 = ((seed ^ (seed >> 32)) & 0xffff_ffff).to_u32();
+    let r: Rng = Rng { state: 0u64, inc: inc, key: key, idx: 0u32, dim: LD, nxt: 0u32, seeds: [(0u32, 0u32, 0u32); 12] };
+    let p: u64 = 0;
+    while p < 12 {
+        r.seeds[p] = seeds(r.key, (p.to_u32()) * 2u32);
+        p = p + 1;
+    }
+    let _ = r.next_u32();
+    r.state = std.u64.wrapping_add(r.state, seed);
+    let _ = r.next_u32();
+    r
+}
+
+pub fn Rng.next_u32(mut r: Rng) -> u32 {
+    let old: u64 = r.state;
+    r.state = std.u64.wrapping_add(std.u64.wrapping_mul(old, 6364136223846793005), r.inc);
+    let xorshifted: u32 = ((((old >> 18) ^ old) >> 27) & 0xffff_ffff).to_u32();
+    let rot: u32 = (old >> 59).to_u32();
+    if rot == 0u32 {
+        xorshifted
+    } else {
+        (xorshifted >> rot) | (xorshifted << (32u32 - rot))
+    }
+}
+
+/// Starts sample `i` of a pixel in low-discrepancy mode.
+pub fn Rng.start(mut r: Rng, i: u32) {
+    r.idx = rev32(i);
+    r.dim = 0u32;
+}
+
+pub fn Rng.f(mut r: Rng) -> f64 {
+    let d: u32 = r.dim;
+    let u: u32 = if d < LD {
+        r.dim = d + 1u32;
+        if (d & 1u32) == 1u32 {
+            r.nxt
+        } else {
+            // Shuffle the sample index per pixel and pair, then scramble both points.
+            let sd = r.seeds[(d / 2u32).to_u64()];
+            let ps: u32 = sd.0;
+            let s1: u32 = sd.1;
+            let s2: u32 = sd.2;
+            let z: u32 = rev32(lk(r.idx, ps));
+            // Second Sobol dimension (Pascal matrix): bit k of the reversed result is the
+            // XOR of index bits j with k a subset of j, a superset transform over 5 bits.
+            let y: u32 = z;
+            y = y ^ ((y >> 1) & 0x5555_5555);
+            y = y ^ ((y >> 2) & 0x3333_3333);
+            y = y ^ ((y >> 4) & 0x0f0f_0f0f);
+            y = y ^ ((y >> 8) & 0x00ff_00ff);
+            y = y ^ (y >> 16);
+            r.nxt = rev32(lk(y, s2));
+            rev32(lk(z, s1))
+        }
+    } else {
+        r.next_u32()
+    };
+    u.to_f64() * 2.3283064365386963e-10 // 2^-32
+}
+
+/// Order-preserving u64 key for an f64 (-0.0 and 0.0 map to the same key).
+pub fn fkey(x: f64) -> u64 {
+    let b: u64 = std.f64.to_bits(x + 0.0);
+    if (b >> 63) == 1u64 {
+        b ^ 0xffff_ffff_ffff_ffff
+    } else {
+        b | (1u64 << 63)
+    }
+}
+
+/// Pack an ordered pair of u32 into one sortable u64 key.
+pub fn pkey(a: u32, b: u32) -> u64 {
+    (a.to_u64() << 32) | b.to_u64()
+}
+
+/// 0, 1, ..., n - 1.
+pub fn iota(n: u64) -> Vec<u64> {
+    let v: Vec<u64> = Vec.with_capacity(n);
+    let i: u64 = 0;
+    while i < n {
+        v.push(i);
+        i = i + 1;
+    }
+    v
+}
+
+/// `Vec::with_capacity`, kept as the name Rattle code calls.
+pub fn room<T>(n: u64) -> Vec<T> {
+    Vec.with_capacity<T>(n)
+}
+
+/// `vec![v; n]` for a Copy element.
+pub fn filled<T: std.Copy>(n: u64, move v: T) -> Vec<T> {
+    let out: Vec<T> = Vec.with_capacity<T>(n);
+    while out.len() < n {
+        out.push(move v);
+    }
+    out
+}
+
+/// `vec![Vec::new(); n]` for index lists.
+pub fn lists(n: u64) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = Vec.with_capacity<Vec<u32>>(n);
+    while out.len() < n {
+        out.push(Vec.new<u32>());
+    }
+    out
+}
+
+/// `vec![v; n]` for 32-bit numbers.
+pub fn filled32(n: u64, v: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(n);
+    while out.len() < n {
+        out.push(v);
+    }
+    out
+}
+
+/// 0, 1, ..., n - 1 as face indices.
+pub fn iota32(n: u32) -> Vec<u32> {
+    let v: Vec<u32> = Vec.with_capacity<u32>(n.to_u64());
+    let i: u32 = 0u32;
+    while i < n {
+        v.push(i);
+        i = i + 1u32;
+    }
+    v
+}
+
+/// Stable sort permutation: the indices of `keys` in ascending key order.
+/// Insertion sort for short lists, LSD radix sort (skipping constant bytes) otherwise.
+pub fn sort_order(keys: [u64]) -> Vec<u64> {
+    let n: u64 = keys.len();
+    let idx: Vec<u64> = iota(n);
+    if n <= 24 {
+        let i: u64 = 1;
+        while i < n {
+            let x: u64 = idx[i];
+            let kx: u64 = keys[x];
+            let j: u64 = i;
+            while j > 0 && keys[idx[j - 1]] > kx {
+                idx[j] = idx[j - 1];
+                j = j - 1;
+            }
+            idx[j] = x;
+            i = i + 1;
+        }
+        return idx;
+    }
+    let first: u64 = keys[0];
+    let diff: u64 = 0;
+    for k in keys {
+        diff = diff | (k ^ first);
+    }
+    let kk: Vec<u64> = Vec.with_capacity<u64>(n);
+    let kt: Vec<u64> = Vec.with_capacity<u64>(n);
+    let it: Vec<u64> = Vec.with_capacity<u64>(n);
+    let bi: u64 = 0;
+    while bi < n {
+        kk.push(keys[bi]);
+        kt.push(keys[bi]);
+        it.push(idx[bi]);
+        bi = bi + 1;
+    }
+    let count: [u64; 256] = [0u64; 256];
+    let sh: u32 = 0u32;
+    while sh < 64u32 {
+        if ((diff >> sh) & 255u64) != 0u64 {
+            let c: u64 = 0;
+            while c < 256 {
+                count[c] = 0;
+                c = c + 1;
+            }
+            for k in kk {
+                let d: u64 = (k >> sh) & 255u64;
+                count[d] = count[d] + 1;
+            }
+            let sum: u64 = 0;
+            let c2: u64 = 0;
+            while c2 < 256 {
+                let t: u64 = count[c2];
+                count[c2] = sum;
+                sum = sum + t;
+                c2 = c2 + 1;
+            }
+            let m: u64 = 0;
+            while m < n {
+                let k: u64 = kk[m];
+                let d: u64 = (k >> sh) & 255u64;
+                let p: u64 = count[d];
+                count[d] = p + 1;
+                kt[p] = k;
+                it[p] = idx[m];
+                m = m + 1;
+            }
+            std.mem.swap(mut kk, mut kt);
+            std.mem.swap(mut idx, mut it);
+        }
+        sh = sh + 8u32;
+    }
+    idx
+}
+
+/// Sorts u64 keys ascending in place: insertion sort for short lists, LSD radix sort
+/// (skipping constant bytes) otherwise, as in sort_order.
+pub fn sort_keys(mut v: Vec<u64>) {
+    let n: u64 = v.len();
+    if n <= 24 {
+        let i: u64 = 1;
+        while i < n {
+            let x: u64 = v[i];
+            let j: u64 = i;
+            while j > 0 && v[j - 1] > x {
+                v[j] = v[j - 1];
+                j = j - 1;
+            }
+            v[j] = x;
+            i = i + 1;
+        }
+        return;
+    }
+    let first: u64 = v[0];
+    let diff: u64 = 0;
+    for k in v {
+        diff = diff | (k ^ first);
+    }
+    let kt: Vec<u64> = Vec.with_capacity<u64>(n);
+    let fi: u64 = 0;
+    while fi < n {
+        kt.push(v[fi]);
+        fi = fi + 1;
+    }
+    let count: [u64; 256] = [0u64; 256];
+    let sh: u32 = 0u32;
+    while sh < 64u32 {
+        if ((diff >> sh) & 255u64) != 0u64 {
+            let c: u64 = 0;
+            while c < 256 {
+                count[c] = 0;
+                c = c + 1;
+            }
+            for k in v {
+                let d: u64 = (k >> sh) & 255u64;
+                count[d] = count[d] + 1;
+            }
+            let sum: u64 = 0;
+            let c2: u64 = 0;
+            while c2 < 256 {
+                let t: u64 = count[c2];
+                count[c2] = sum;
+                sum = sum + t;
+                c2 = c2 + 1;
+            }
+            let m: u64 = 0;
+            while m < n {
+                let k: u64 = v[m];
+                let d: u64 = (k >> sh) & 255u64;
+                let p: u64 = count[d];
+                count[d] = p + 1;
+                kt[p] = k;
+                m = m + 1;
+            }
+            std.mem.swap(mut v, mut kt);
+        }
+        sh = sh + 8u32;
+    }
+}
+
+/// Sort and dedup u64 keys in place.
+pub fn sort_dedup(mut v: Vec<u64>) {
+    let ord: Vec<u64> = sort_order(v.view_of());
+    let w: Vec<u64> = Vec.with_capacity<u64>(v.len());
+    for o in ord {
+        let k: u64 = v[o];
+        if w.is_empty() || w[w.len() - 1] != k {
+            w.push(k);
+        }
+    }
+    v.clear();
+    for k in w {
+        v.push(k);
+    }
+}
+
+/// Sort and dedup small u32 lists (insertion sort; falls back for long ones).
+pub fn sort_dedup_u32(mut v: Vec<u32>) {
+    let n: u64 = v.len();
+    if n > 32 {
+        let ks: Vec<u64> = Vec.with_capacity<u64>(n);
+        for x in v {
+            ks.push(x.to_u64());
+        }
+        sort_dedup(mut ks);
+        v.clear();
+        for k in ks {
+            v.push(k.to_u32());
+        }
+        return;
+    }
+    let i: u64 = 1;
+    while i < n {
+        let x: u32 = v[i];
+        let j: u64 = i;
+        while j > 0 && v[j - 1] > x {
+            v[j] = v[j - 1];
+            j = j - 1;
+        }
+        v[j] = x;
+        i = i + 1;
+    }
+    v.dedup();
+}
+
+test "v3 basics" {
+    let a = v3(1.0, 2.0, 3.0);
+    let b = vf(4.0, 5.0, 6.0);
+    assert a.add(b).sub(b) == a
+    assert a.dot(b) == 32.0
+    assert v3(1.0, 0.0, 0.0).cross(v3(0.0, 1.0, 0.0)) == v3(0.0, 0.0, 1.0)
+    assert std.f64.abs(v3(3.0, 4.0, 0.0).len() - 5.0) < 1e-12
+    assert v3(1.0, 0.0, 0.0).norm() == v3(1.0, 0.0, 0.0)
+    assert V3.zero().norm() == v3(0.0, 0.0, 1.0)
+}
+
+test "mat transforms" {
+    let m = Mat.translate(vf(1.0, 2.0, 3.0));
+    assert m.point(vf(0.0, 0.0, 0.0)) == vf(1.0, 2.0, 3.0)
+    let r = Mat.rot_z(deg(90.0));
+    let p = r.point(vf(1.0, 0.0, 0.0));
+    assert std.f64.abs(p.x) < 1e-12 && std.f64.abs(p.y - 1.0) < 1e-12
+    let s = Mat.scale(vf(2.0, 3.0, 4.0));
+    assert Mat.mul(s, r).point(vf(1.0, 0.0, 0.0)).y == 3.0
+}
+
+test "rng deterministic" {
+    let r1 = Rng.new(42u64, 0u64);
+    let r2 = Rng.new(42u64, 0u64);
+    assert r1.next_u32() == r2.next_u32()
+    assert r1.next_u32() == r2.next_u32()
+    let r3 = Rng.new(1u64, 1u64);
+    r3.start(7u32);
+    let a: f64 = r3.f();
+    let b: f64 = r3.f();
+    assert a >= 0.0 && a < 1.0 && b >= 0.0 && b < 1.0 && a != b
+}
+
+test "sorting" {
+    let v: Vec<u64> = [5u64, 3u64, 9u64, 1u64, 3u64, 7u64];
+    let o: Vec<u64> = sort_order(v.view_of());
+    assert o[0] == 3u64 && o[1] == 1u64 && o[2] == 4u64 && o[3] == 0u64 && o[4] == 5u64 && o[5] == 2u64
+    sort_keys(mut v);
+    assert v[0] == 1u64 && v[1] == 3u64 && v[2] == 3u64 && v[3] == 5u64 && v[4] == 7u64 && v[5] == 9u64
+    let d: Vec<u64> = [5u64, 3u64, 9u64, 1u64, 3u64, 7u64, 9u64];
+    sort_dedup(mut d);
+    assert d.len() == 5u64 && d[0] == 1u64 && d[4] == 9u64
+    let u: Vec<u32> = [5u32, 3u32, 9u32, 1u32, 3u32];
+    sort_dedup_u32(mut u);
+    assert u.len() == 4u64 && u[0] == 1u32 && u[3] == 9u32
+}
+
+test "long radix sorts" {
+    let k: Vec<u64> = Vec.with_capacity<u64>(80u64);
+    let i: u64 = 0;
+    while i < 80u64 {
+        k.push((i * 37u64) % 80u64 ^ ((i % 7u64) << 43));
+        i = i + 1;
+    }
+    let o: Vec<u64> = sort_order(k.view_of());
+    let j: u64 = 1;
+    while j < 80u64 {
+        assert k[o[j - 1]] <= k[o[j]];
+        j = j + 1;
+    }
+    let s: Vec<u64> = k.clone();
+    sort_keys(mut s);
+    let t: u64 = 1;
+    while t < 80u64 {
+        assert s[t - 1] <= s[t];
+        t = t + 1;
+    }
+    let dd: Vec<u64> = k.clone();
+    sort_dedup(mut dd);
+    let u: Vec<u64> = dd.clone();
+    sort_keys(mut u);
+    let m: u64 = 1;
+    while m < dd.len() {
+        assert dd[m - 1] < dd[m];
+        m = m + 1;
+    }
+    assert dd == u
+}
+
+test "conv saturating" {
+    assert bob.conv.sat_i64(3.9) == 3i64
+    assert bob.conv.sat_i64(-3.9) == -3i64
+    assert bob.conv.sat_i64(1e30) == 4600000000000000000i64
+    assert bob.conv.sat_i64(-1e30) == -4600000000000000000i64
+    assert bob.conv.sat_i64(std.f64.NAN) == 0i64
+    assert bob.conv.sat_u64(-3.0) == 0u64
+    assert bob.conv.sat_u64(7.9) == 7u64
+    assert bob.conv.sat_u64(1e30) == 0xffff_ffff_ffff_ffff
+    assert bob.conv.sat_u64(std.f64.NAN) == 0u64
+    assert bob.conv.sat_u32(1e30) == 0xffff_ffff
+    assert bob.conv.sat_u32(-1.0) == 0u32
+    assert bob.conv.sat_f32(0.5) == 0.5f32
+    assert bob.conv.f64_of_u64(7u64) == 7.0
+    assert bob.conv.f64_of_i64(-7i64) == -7.0
+    assert bob.conv.f64_of_u32(7u32) == 7.0
+}
+
+test "fkey pkey" {
+    assert fkey(0.0) == fkey(-0.0)
+    assert fkey(-1.0) < fkey(0.0)
+    assert fkey(0.0) < fkey(1.0)
+    assert pkey(1u32, 2u32) == 0x0000_0001_0000_0002u64
+}
+

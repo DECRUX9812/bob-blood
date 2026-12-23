@@ -1,0 +1,10 @@
+OK [94168.36ms] parts=7
+- frame: F=2198 WT=ok g=3 vol=0.002952 bbox=[-0.432,-0.067,0.278]..[0.6679,0.067,0.856]
+- wheels: F=3648 WT=ok pieces=2 g=64 vol=0.002011 bbox=[-0.742,-0.055,0.018]..[0.982,0.055,0.662]
+- tyres: F=3072 WT=ok pieces=2 g=2 vol=0.006233 bbox=[-0.777,-0.022,-0.017]..[1.017,0.022,0.697]
+- chain: F=112 WT=ok g=1 vol=0.00006124 bbox=[-0.4579,-0.064,0.1984]..[0.103,-0.056,0.4015]
+- crank: F=226 WT=ok vol=0.0003545 bbox=[-0.1,-0.125,0.13]..[0.1,-0.03,0.4]
+- saddle: F=314 WT=ok vol=0.0005695 bbox=[-0.15,-0.07,0.8]..[0.12,0.07,0.885]
+- bars: F=464 WT=ok vol=0.0002109 bbox=[0.4912,-0.2478,0.84]..[0.5466,0.2478,0.9301]
+render 640x480 spp=64 bounces=6 tris=20092 lights=2 threads=10 bvh=274.2ms trace=92056.2ms denoise=1310.7ms
+wrote demos/ref/bicycle.png

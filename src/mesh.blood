@@ -1,0 +1,2694 @@
+// Polygon meshes, primitives and mesh diagnostics.
+namespace bob.mesh
+
+const PI: f64 = 3.141592653589793
+
+fn v3(x: f64, y: f64, z: f64) -> bob.math.V3 {
+    bob.math.V3 { x: x, y: y, z: z }
+}
+
+fn vf(x: f64, y: f64, z: f64) -> bob.math.V3 {
+    bob.math.V3 { x: x, y: y, z: z }
+}
+
+fn fmin(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+fn fmax(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    fmin(fmax(x, lo), hi)
+}
+
+fn deg(a: f64) -> f64 {
+    a * PI / 180.0
+}
+
+fn perp(n: bob.math.V3) -> bob.math.V3 {
+    if n.x.abs() < 0.9 {
+        n.cross(vf(1.0, 0.0, 0.0)).norm()
+    } else {
+        n.cross(vf(0.0, 1.0, 0.0)).norm()
+    }
+}
+
+fn v_eq(a: bob.math.V3, b: bob.math.V3) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+fn axes_eq(a: [bob.math.V3; 3], b: [bob.math.V3; 3]) -> bool {
+    v_eq(a[0], b[0]) && v_eq(a[1], b[1]) && v_eq(a[2], b[2])
+}
+
+fn ident_axes() -> [bob.math.V3; 3] {
+    [vf(1.0, 0.0, 0.0), vf(0.0, 1.0, 0.0), vf(0.0, 0.0, 1.0)]
+}
+
+fn ti_zero(t: [u8; 5]) -> bool {
+    t[0] == 0 && t[1] == 0 && t[2] == 0 && t[3] == 0 && t[4] == 0
+}
+
+pub fn pkey(a: u32, b: u32) -> u64 {
+    (a.to_u64() << 32) | b.to_u64()
+}
+
+pub fn iota(n: u64) -> Vec<u64> {
+    let v = Vec.with_capacity<u64>(n)
+    let i: u64 = 0
+    while i < n {
+        v.push(i)
+        i += 1
+    }
+    v
+}
+
+pub fn filled_u64(n: u64, val: u64) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(n)
+    while out.len() < n {
+        out.push(val)
+    }
+    out
+}
+
+pub fn filled_u32(n: u64, val: u32) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(n)
+    while out.len() < n {
+        out.push(val)
+    }
+    out
+}
+
+fn contains_sorted(v: Vec<u64>, k: u64) -> bool {
+    let l: u64 = 0
+    let h: u64 = v.len()
+    while l < h {
+        let mid = l + (h - l) / 2
+        if v[mid] == k {
+            return true
+        }
+        if v[mid] < k {
+            l = mid + 1
+        } else {
+            h = mid
+        }
+    }
+    false
+}
+
+/// A picture read from a file, linear RGB, top row first.
+pub struct Img {
+    pub w: u64,
+    pub h: u64,
+    /// Row by row; smaller copies of the picture may follow (see `shrink`).
+    pub px: Vec<bob.math.V3>,
+}
+
+pub struct Material {
+    pub name: str,
+    pub color: bob.math.V3,
+    pub alpha: f64,
+    pub metallic: f64,
+    pub roughness: f64,
+    pub emissive: bob.math.V3,
+    pub emission_strength: f64,
+    pub transmission: f64,
+    pub ior: f64,
+    /// Absorption distance for transmission: light takes on `color` after this many metres
+    /// inside. 0 tints once per surface crossed.
+    pub depth: f64,
+    pub clearcoat: f64,
+    pub sheen: f64,
+    /// Procedural shader: "" | checker | noise | marble | wood | gradient | brick | voronoi | wave | stripes
+    pub shader: str,
+    /// `shader` as one of the SH_ kinds: 0 = none, SH_OTHER = a name Bob has no pattern for.
+    pub sk: u8,
+    pub color2: bob.math.V3,
+    /// Below 0: not said, so it is the preset's own, fitted to the part by `fit`.
+    pub shader_scale: f64,
+    /// Bump strength from the procedural pattern.
+    pub bump: f64,
+    /// Snow line (world z) of the alpine shader; 0 = 35% above the part's middle. Wood shader:
+    /// plank width in metres (0 = one solid board).
+    pub snow: f64,
+    /// Windows shader: fraction of windows lit. Other shaders: > 0 makes only the light
+    /// parts of the pattern glow.
+    pub lit: f64,
+    /// Surface finish: x = radius in metres over which hard edges shade as rounded (0 =
+    /// render(round=)), y = use marks (smudges, uneven gloss, fine grain) 0..1, z = dirt 0..1.
+    pub fx: bob.math.V3,
+    /// Metal edge tint (Gulbrandsen 2014): reflectance near grazing angles; zero = Schlick.
+    pub edge: bob.math.V3,
+    /// Brushed metal: 0..1 anisotropy of the roughness, grooves along the part's height.
+    pub aniso: f64,
+    /// Uneven gloss 0..1: patches of higher roughness (smudges, prints) from smooth noise.
+    pub rough_var: f64,
+    /// How a real surface of the kind differs from a perfect one (see `finish` in render.rt): 0 = not
+    /// said, FN_NONE, FN_SOLID or FN_CLOTH; and its lumps to a unit of length, set by `fit`.
+    pub fin: u8,
+    pub fin_k: f64,
+    /// In a render of a part that bind() bent: how far past its first record of a triangle in
+    /// `Ctx::edges` its corners before the bend are. 0: none.
+    pub rest: u32,
+    /// How much pieces that are alike differ in colour and gloss, 0..1; below 0: as the kind does.
+    pub vary: f64,
+    /// Brush grooves: 0 along the height, 1 spun round the vertical axis, 2 sunburst out from it.
+    pub brush: u8,
+    /// Photo textures: colour, roughness, height, clearcoat and normal maps, each 1 + its
+    /// index in `Scene::tex` (0 = none), boxed onto the surface in world space in tiles `tscale`
+    /// metres wide, or by the part's UVs.
+    pub tscale: f64,
+    pub ti: [u8; 5],
+    /// Subsurface scattering: weight 0..1 of the random walk that replaces the diffuse lobe,
+    /// mean free path per channel in metres, and colour (zero = `color`).
+    pub sss: f64,
+    pub sss_radius: bob.math.V3,
+    pub sss_color: bob.math.V3,
+    /// What few parts have. Kept here, a mesh is no larger for it.
+    pub more: Option<Box<More>>,
+}
+
+/// How bind() bent a part, and its UVs, on the triangles they came on (see `uv.rt`).
+pub struct More {
+    pub bind: Option<bob.rig.Bind>,
+    pub uv: Vec<bob.math.V3>,
+    /// Where rot() took the axes since the part was made, so that patterns turn with it.
+    pub axes: [bob.math.V3; 3],
+}
+
+pub const FN_NONE: u8 = 1
+pub const FN_SOLID: u8 = 2
+pub const FN_CLOTH: u8 = 3
+
+pub const SH_CHECKER: u8 = 1
+pub const SH_NOISE: u8 = 2
+pub const SH_MARBLE: u8 = 3
+pub const SH_WOOD: u8 = 4
+pub const SH_GRADIENT: u8 = 5
+pub const SH_BRICK: u8 = 6
+pub const SH_VORONOI: u8 = 7
+pub const SH_WAVE: u8 = 8
+pub const SH_STRIPES: u8 = 9
+pub const SH_ALPINE: u8 = 10
+pub const SH_WINDOWS: u8 = 11
+pub const SH_RIPPLE: u8 = 12
+pub const SH_OTHER: u8 = 13
+
+/// The name of shader kind `k` (SH_CHECKER..=SH_RIPPLE): the one copy of each name.
+pub fn shader_name(k: u8) -> str {
+    match k {
+        SH_CHECKER => "checker",
+        SH_NOISE => "noise",
+        SH_MARBLE => "marble",
+        SH_WOOD => "wood",
+        SH_GRADIENT => "gradient",
+        SH_BRICK => "brick",
+        SH_VORONOI => "voronoi",
+        SH_WAVE => "wave",
+        SH_STRIPES => "stripes",
+        SH_ALPINE => "alpine",
+        SH_WINDOWS => "windows",
+        SH_RIPPLE => "ripple",
+        _ => "",
+    }
+}
+
+/// The SH_ kind of shader name `s`: 0 for "", SH_OTHER for a name without a pattern.
+pub fn shader_kind(s: str) -> u8 {
+    if s.is_empty() {
+        return 0
+    }
+    let k: u8 = SH_CHECKER
+    while k < SH_OTHER && shader_name(k) != s {
+        k += 1
+    }
+    k
+}
+
+pub fn Material.bind(m: Material) -> Option<bob.rig.Bind> {
+    if m.more is .Some(mo) {
+        mo.view().bind.clone()
+    } else {
+        .None
+    }
+}
+
+pub fn Material.uv(m: Material) -> Vec<bob.math.V3> {
+    if m.more is .Some(mo) {
+        mo.view().uv.clone()
+    } else {
+        Vec.new()
+    }
+}
+
+/// Sets the UVs, and with some `bind` how bind() bent the part.
+pub fn Material.set(mut m: Material, bind: Option<bob.rig.Bind>, uv: Vec<bob.math.V3>) {
+    let a = m.axes()
+    m.keep(bind, .Some(uv.clone()), a)
+}
+
+pub fn Material.keep(mut m: Material, bind: Option<bob.rig.Bind>, uv: Option<Vec<bob.math.V3>>, axes: [bob.math.V3; 3]) {
+    let bb = match bind {
+        .Some(b) => Option.Some(b.clone()),
+        .None => m.bind(),
+    }
+    let uu = match uv {
+        .Some(u) => u.clone(),
+        .None => m.uv(),
+    }
+    m.more = .Some(Box.new(More { bind: bb, uv: uu, axes: axes }))
+}
+
+/// Notes the turn `m`, for the patterns.
+pub fn Material.turn(mut m: Material, mt: bob.math.Mat) {
+    let a = m.axes()
+    let x = a[0]
+    let y = a[1]
+    let z = a[2]
+    let axes = [mt.vector(x), mt.vector(y), mt.vector(z)]
+    if !axes_eq(axes, ident_axes()) {
+        m.keep(.None, .None, axes)
+    }
+}
+
+/// Whether the look turns with the part. What tells up from down (bricks, windows, land, water,
+/// a gradient) and boxed pictures do not.
+pub fn Material.turns(m: Material) -> bool {
+    if !ti_zero(m.ti) {
+        return false
+    }
+    match m.sk {
+        0 => m.fin > FN_NONE || m.brush > 0 || m.fx.y > 0.0 || m.rough_var > 0.0,
+        SH_GRADIENT | SH_BRICK | SH_ALPINE | SH_WINDOWS | SH_RIPPLE => false,
+        _ => true,
+    }
+}
+
+pub fn Material.axes(m: Material) -> [bob.math.V3; 3] {
+    if m.more is .Some(mo) {
+        mo.view().axes
+    } else {
+        ident_axes()
+    }
+}
+
+/// Fits what the script left open to a part `size` across, in units of `unit` metres. A preset's
+/// pattern is made for things about a metre across: a small part gets it finer, and one that is
+/// large for its kind (often drawn in millimetres) coarser, where it would be noise.
+pub fn Material.fit(mut m: Material, size: f64, unit: f64) {
+    let s = fmax(size * unit, 1e-9)
+    if m.shader_scale < 0.0 {
+        let k = m.sk
+        let real = k == SH_NOISE || k == SH_BRICK || k == SH_ALPINE || k == SH_WINDOWS || k == SH_RIPPLE
+        let f = unit * fmax(0.6 / s, 1.0) * (if real { 1.0 } else { fmin(4.0 / s, 1.0) })
+        m.shader_scale = -m.shader_scale * f
+        // The slopes stay as they were.
+        m.bump = m.bump / f
+    }
+    // Lumps of a fifth of the part, from 2 to 30 cm for real things.
+    m.fin_k = unit * clamp(5.0 / s, 3.0, 50.0) * fmin(4.0 / s, 1.0)
+    // Light that goes in less than 1/10000 of the part comes out where it went in.
+    if m.sss_radius.max_comp() < size * 1e-4 {
+        m.sss = 0.0
+    }
+}
+
+/// The kind of unevenness that suits the material as it stands.
+pub fn Material.finish_kind(m: Material) -> u8 {
+    if m.transmission > 0.0 || m.emissive.max_comp() > 0.0 || m.alpha < 1.0 || !(m.sk == 0 || m.sk == SH_MARBLE) {
+        0
+    } else if m.sheen >= 1.0 {
+        FN_CLOTH
+    } else {
+        FN_SOLID
+    }
+}
+
+/// Sets the procedural shader by name.
+pub fn Material.set_shader(mut m: Material, s: str) {
+    m.shader = s.clone()
+    m.sk = shader_kind(s)
+}
+
+/// Sets the procedural shader by kind (SH_CHECKER..=SH_RIPPLE).
+pub fn Material.set_shader_kind(mut m: Material, k: u8) {
+    m.shader = shader_name(k).clone()
+    m.sk = k
+}
+
+pub fn Material.default_mat() -> Material {
+    Material {
+        name: "default",
+        color: vf(0.8, 0.8, 0.8),
+        alpha: 1.0,
+        metallic: 0.0,
+        roughness: 0.5,
+        emissive: bob.math.V3.zero(),
+        emission_strength: 1.0,
+        transmission: 0.0,
+        ior: 1.45,
+        depth: 0.0,
+        clearcoat: 0.0,
+        sheen: 0.0,
+        shader: "",
+        sk: 0,
+        color2: vf(0.1, 0.1, 0.1),
+        shader_scale: -4.0,
+        bump: 0.0,
+        snow: 0.0,
+        lit: 0.0,
+        fx: bob.math.V3.zero(),
+        edge: bob.math.V3.zero(),
+        aniso: 0.0,
+        rough_var: 0.0,
+        fin: 0,
+        fin_k: 0.0,
+        rest: 0,
+        vary: -1.0,
+        brush: 0,
+        tscale: 1.0,
+        ti: [0u8, 0u8, 0u8, 0u8, 0u8],
+        sss: 0.0,
+        sss_radius: vf(0.003, 0.0015, 0.001),
+        sss_color: bob.math.V3.zero(),
+        more: .None,
+    }
+}
+
+pub struct Mesh {
+    pub verts: Vec<bob.math.V3>,
+    pub faces: Vec<Vec<u32>>,
+    pub mat: Material,
+    /// Smooth-shading crease angle in degrees: 0 = not said (see `crease`), below 0 = flat.
+    pub smooth: f64,
+    /// Where its GLB node has the origin, if the part says so. It is apart, since a mesh is moved
+    /// often and this is seldom set.
+    pub pivot: Option<Pivot>,
+}
+
+/// A node origin.
+@derive(Copy)
+pub struct Pivot {
+    /// 1 = point, 2 = origin, 3 = center, 4 = base.
+    pub mode: u8,
+    /// The point, for mode 1.
+    pub at: bob.math.V3,
+}
+
+/// The corners of the box around `vs`.
+pub fn extent(vs: Vec<bob.math.V3>) -> (bob.math.V3, bob.math.V3) {
+    let lo = bob.math.V3.splat(1e300)
+    let hi = bob.math.V3.splat(-1e300)
+    for p in vs {
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    if vs.is_empty() {
+        (bob.math.V3.zero(), bob.math.V3.zero())
+    } else {
+        (lo, hi)
+    }
+}
+
+pub fn Mesh.new() -> Mesh {
+    Mesh { verts: Vec.new(), faces: Vec.new(), mat: Material.default_mat(), smooth: 0.0, pivot: .None }
+}
+
+/// The crease angle to shade with, 0 for flat faces. A part that says nothing is smooth across
+/// edges up to 35 degrees, so round shapes look round and corners stay sharp.
+pub fn Mesh.crease(m: Mesh) -> f64 {
+    if m.smooth == 0.0 { 35.0 } else { fmax(m.smooth, 0.0) }
+}
+
+/// Takes the material and smoothing of `m`.
+pub fn Mesh.look_of(mut m: Mesh, o: Mesh) {
+    m.mat = o.mat.clone()
+    m.smooth = o.smooth
+    m.pivot = o.pivot
+}
+
+/// Turns every face over if the solid is inside out (negative volume).
+pub fn Mesh.orient(mut m: Mesh) {
+    if m.volume() < 0.0 {
+        for f in mut m.faces {
+            f.reverse()
+        }
+    }
+}
+
+/// Adds a face of four corners.
+pub fn Mesh.quad(mut m: Mesh, a: u32, b: u32, c: u32, d: u32) {
+    let f = Vec.with_capacity<u32>(4)
+    f.push(a)
+    f.push(b)
+    f.push(c)
+    f.push(d)
+    m.faces.push(f)
+}
+
+/// Adds a triangle.
+pub fn Mesh.tri(mut m: Mesh, a: u32, b: u32, c: u32) {
+    let f = Vec.with_capacity<u32>(3)
+    f.push(a)
+    f.push(b)
+    f.push(c)
+    m.faces.push(f)
+}
+
+pub fn Mesh.add_vert(mut m: Mesh, p: bob.math.V3) -> u32 {
+    m.verts.push(p)
+    (m.verts.len() - 1).to_u32()
+}
+
+pub fn Mesh.append(mut m: Mesh, o: Mesh) {
+    let base = m.verts.len().to_u32()
+    for p in o.verts {
+        m.verts.push(p)
+    }
+    for f in o.faces {
+        let nf = Vec.with_capacity<u32>(f.len())
+        for i in f {
+            nf.push(i + base)
+        }
+        m.faces.push(nf)
+    }
+}
+
+pub fn Mesh.transform(mut m: Mesh, mt: bob.math.Mat) {
+    bob.uv.Mesh.hold(mut m)
+    let i: u64 = 0
+    while i < m.verts.len() {
+        m.verts[i] = mt.point(m.verts[i])
+        i += 1
+    }
+    bob.uv.Mesh.drape(mut m, .None)
+    if mt.det() < 0.0 {
+        for f in mut m.faces {
+            f.reverse()
+        }
+    }
+    if m.pivot is .Some(p) {
+        let at = mt.point(p.at)
+        m.pivot = .Some(Pivot { mode: p.mode, at: at })
+    }
+}
+
+/// `transform` with the turn `m`, which the patterns on the part take too.
+pub fn Mesh.turn(mut m: Mesh, mt: bob.math.Mat) {
+    m.transform(mt)
+    m.mat.turn(mt)
+}
+
+pub fn Mesh.transformed(m: Mesh, mt: bob.math.Mat) -> Mesh {
+    let c = m.clone()
+    c.transform(mt)
+    c
+}
+
+pub fn Mesh.bbox(m: Mesh) -> (bob.math.V3, bob.math.V3) {
+    extent(m.verts)
+}
+
+pub fn Mesh.face_normal(m: Mesh, f: Vec<u32>) -> bob.math.V3 {
+    // Newell's method.
+    let n = bob.math.V3.zero()
+    let i: u64 = 0
+    while i < f.len() {
+        let a = m.verts[f[i].to_u64()]
+        i += 1
+        let b = m.verts[f[if i < f.len() { i } else { 0 }].to_u64()]
+        n.x += (a.y - b.y) * (a.z + b.z)
+        n.y += (a.z - b.z) * (a.x + b.x)
+        n.z += (a.x - b.x) * (a.y + b.y)
+    }
+    n.norm_in()
+}
+
+/// Triangulates every face. Convex faces with collinear (T-junction)
+/// vertices are fanned from an added centroid so no triangle is degenerate.
+pub fn Mesh.tri_mesh(m: Mesh) -> (Vec<bob.math.V3>, Vec<[u32; 3]>) {
+    m.triangulate(false)
+}
+
+pub fn Mesh.stl_mesh(m: Mesh) -> (Vec<bob.math.V3>, Vec<[u32; 3]>) {
+    m.triangulate(true)
+}
+
+pub fn Mesh.triangulate(m: Mesh, stl: bool) -> (Vec<bob.math.V3>, Vec<[u32; 3]>) {
+    let stored = Mesh.new()
+    let verts = m.verts.clone()
+    let out: Vec<[u32; 3]> = Vec.new()
+    let ws = splits(m)
+    let fi: u64 = 0
+    for f in m.faces {
+        let w = ws[fi]
+        fi += 1
+        if f.len() < 3 {
+            continue
+        }
+        if f.len() == 3 {
+            out.push([f[0], f[1], f[2]])
+            continue
+        }
+        if w == 1 || w == 2 || (w == FLAT && !stl) {
+            let (a, b) = quad_halves(f, if w == FLAT { 1 } else { w })
+            out.push(a)
+            out.push(b)
+            continue
+        }
+        let start = out.len()
+        let n = m.face_normal(f)
+        let conv = convexity_in(m, f, n)
+        let convex = conv.0
+        let collinear = conv.1
+        if convex && !collinear {
+            let i: u64 = 1
+            while i + 1 < f.len() {
+                out.push([f[0], f[i], f[i + 1]])
+                i += 1
+            }
+        } else if convex {
+            let c = bob.math.V3.zero()
+            for i in f {
+                c = c.add(m.verts[i.to_u64()])
+            }
+            c = c.mul(1.0 / f.len().to_f64())
+            verts.push(c)
+            let ci = (verts.len() - 1).to_u32()
+            let k = f.len()
+            let i: u64 = 0
+            while i < k {
+                out.push([ci, f[i], f[(i + 1) % k]])
+                i += 1
+            }
+        } else {
+            ear_clip(m, f, mut out)
+        }
+        if stl && !(convex && collinear) {
+            // Both fans and ears can flatten or flip at STL precision.
+            // Keep the old split unless all replacement triangles face
+            // forward both before and after storing the coordinates.
+            let i = start
+            while i < out.len() {
+                let t = out[i]
+                let a = stl_point(verts[t[0].to_u64()])
+                let b = stl_point(verts[t[1].to_u64()])
+                let c = stl_point(verts[t[2].to_u64()])
+                if b.sub(a).cross(c.sub(a)).dot(n) <= 0.0 {
+                    if stored.verts.is_empty() {
+                        for v in m.verts {
+                            stored.verts.push(stl_point(v))
+                        }
+                    }
+                    let retry: Vec<[u32; 3]> = Vec.new()
+                    ear_clip(stored, f, mut retry)
+                    let ok = retry.len() == f.len() - 2
+                    if ok {
+                        for t2 in retry {
+                            if !(faces_forward(stored, t2, n) && faces_forward(m, t2, n)) {
+                                ok = false
+                            }
+                        }
+                    }
+                    if ok {
+                        out.truncate(start)
+                        for t2 in retry {
+                            out.push(t2)
+                        }
+                    }
+                    break
+                }
+                i += 1
+            }
+        }
+    }
+    (verts, out)
+}
+
+pub fn Mesh.triangles(m: Mesh) -> Vec<[u32; 3]> {
+    m.tri_mesh().1
+}
+
+pub fn Mesh.volume(m: Mesh) -> f64 {
+    let res = m.tri_mesh()
+    tri_volume(res.0, res.1)
+}
+
+pub fn Mesh.area(m: Mesh) -> f64 {
+    let res = m.tri_mesh()
+    tri_area(res.0, res.1)
+}
+
+/// Signed volume enclosed by triangles.
+pub fn tri_volume(vs: Vec<bob.math.V3>, ts: Vec<[u32; 3]>) -> f64 {
+    let v: f64 = 0.0
+    for t in ts {
+        let a = vs[t[0].to_u64()]
+        let b = vs[t[1].to_u64()]
+        let c = vs[t[2].to_u64()]
+        v += a.dot(b.cross(c))
+    }
+    v / 6.0
+}
+
+/// Total area of triangles.
+pub fn tri_area(vs: Vec<bob.math.V3>, ts: Vec<[u32; 3]>) -> f64 {
+    let s: f64 = 0.0
+    for t in ts {
+        let a = vs[t[0].to_u64()]
+        let b = vs[t[1].to_u64()]
+        let c = vs[t[2].to_u64()]
+        s += b.sub(a).cross(c.sub(a)).len() * 0.5
+    }
+    s
+}
+
+/// 0 unless f is a convex quad that is not planar; then 1 or 2 for the
+/// split from corner 0 or corner 1, whichever diagonal is shorter (as Sculta
+/// splits them; its two triangulations are different surfaces).
+pub fn warped_quad(m: Mesh, f: Vec<u32>) -> u64 {
+    let w = if f.len() == 4 { quad_split(m, f) } else { 0 }
+    if w < 3 { w } else { 0 }
+}
+
+const FLAT: u64 = 3
+
+/// warped_quad of quad f, or FLAT for one that is convex and planar with no corner on a side.
+pub fn quad_split(m: Mesh, f: Vec<u32>) -> u64 {
+    let cv = convexity(m, f)
+    if !(cv.0 && !cv.1) {
+        return 0
+    }
+    let p0 = m.verts[f[0].to_u64()]
+    let p1 = m.verts[f[1].to_u64()]
+    let p2 = m.verts[f[2].to_u64()]
+    let p3 = m.verts[f[3].to_u64()]
+    let d02 = p2.sub(p0)
+    let d13 = p3.sub(p1)
+    let e = d02.len() + d13.len()
+    if p1.sub(p0).dot(d02.cross(p3.sub(p0))).abs() <= 1e-6 * e * e * e {
+        return FLAT
+    }
+    if d13.dot(d13) < d02.dot(d02) { 2 } else { 1 }
+}
+
+/// The two triangles of quad f split from corner w - 1.
+pub fn quad_halves(f: Vec<u32>, w: u64) -> ([u32; 3], [u32; 3]) {
+    let s = w - 1
+    let c0 = f[s % 4]
+    let c1 = f[(s + 1) % 4]
+    let c2 = f[(s + 2) % 4]
+    let c3 = f[(s + 3) % 4]
+    ([c0, c1, c2], [c0, c2, c3])
+}
+
+/// The diagonal of quad f that split w takes, as an edge key.
+pub fn diag_key(f: Vec<u32>, w: u64) -> u64 {
+    let a = f[w - 1]
+    let b = f[w + 1]
+    if a < b { pkey(a, b) } else { pkey(b, a) }
+}
+
+/// Each face's quad_split, 0 for faces that are no quads. A warped quad takes its other diagonal where the one it
+/// would take is already a diagonal of another face (a convex face's fan, or an earlier
+/// warped quad), as around a repeated point of a loft ring, so that edge does not carry
+/// four triangles.
+pub fn splits(m: Mesh) -> Vec<u64> {
+    let ws: Vec<u64> = Vec.with_capacity(m.faces.len())
+    let ks: Vec<u64> = Vec.new()
+    for f in m.faces {
+        let w = if f.len() == 4 { quad_split(m, f) } else { 0 }
+        if w == 1 || w == 2 {
+            ks.push(diag_key(f, w))
+        }
+        ws.push(w)
+    }
+    if ks.is_empty() {
+        return ws
+    }
+    ks.sort()
+    // Diagonals two warped quads would share (few, usually none), and the fans' diagonals.
+    let dup: Vec<u64> = Vec.new()
+    let i: u64 = 1
+    while i < ks.len() {
+        if ks[i] == ks[i - 1] && (dup.is_empty() || dup[dup.len() - 1] != ks[i]) {
+            dup.push(ks[i])
+        }
+        i += 1
+    }
+    let fan: Vec<u64> = Vec.new()
+    i = 0
+    for f in m.faces {
+        if ws[i] == FLAT || (f.len() > 4 && face_convexity_true(m, f)) {
+            let j: u64 = 2
+            while j + 1 < f.len() {
+                let a = f[0]
+                let b = f[j]
+                if a < b {
+                    fan.push(pkey(a, b))
+                } else {
+                    fan.push(pkey(b, a))
+                }
+                j += 1
+            }
+        }
+        i += 1
+    }
+    fan.sort()
+    let seen: Vec<u64> = Vec.new()
+    i = 0
+    while i < ws.len() {
+        let w = ws[i]
+        if w == 1 || w == 2 {
+            let k = diag_key(m.faces[i], w)
+            if contains_sorted(fan, k) || seen.contains(k) {
+                ws[i] = if w == 1 { 2 } else { 1 }
+            } else if dup.contains(k) {
+                seen.push(k)
+            }
+        }
+        i += 1
+    }
+    ws
+}
+
+fn face_convexity_true(m: Mesh, f: Vec<u32>) -> bool {
+    let cv = convexity(m, f)
+    cv.0 && !cv.1
+}
+
+/// m with every warped quad replaced by the two triangles tri_mesh makes.
+pub fn split_warped(m: Mesh) -> Mesh {
+    let ws = splits(m)
+    let out = m.clone()
+    let kept: Vec<Vec<u32>> = Vec.with_capacity(m.faces.len())
+    let i: u64 = 0
+    for f in m.faces {
+        let w = ws[i]
+        i += 1
+        if w == 1 || w == 2 {
+            let (a, b) = quad_halves(f, w)
+            let fa = Vec.with_capacity<u32>(3)
+            fa.push(a[0])
+            fa.push(a[1])
+            fa.push(a[2])
+            kept.push(fa)
+            let fb = Vec.with_capacity<u32>(3)
+            fb.push(b[0])
+            fb.push(b[1])
+            fb.push(b[2])
+            kept.push(fb)
+        } else {
+            kept.push(f.clone())
+        }
+    }
+    out.faces = kept
+    out
+}
+
+pub fn face_is_convex(m: Mesh, f: Vec<u32>) -> bool {
+    convexity(m, f).0
+}
+
+/// (convex, has collinear vertices)
+pub fn convexity(m: Mesh, f: Vec<u32>) -> (bool, bool) {
+    convexity_in(m, f, m.face_normal(f))
+}
+
+pub fn convexity_in(m: Mesh, f: Vec<u32>, n: bob.math.V3) -> (bool, bool) {
+    let k = f.len()
+    let collinear = false
+    if k < 2 {
+        return (true, k == 1)
+    }
+    // The corner reached, the side that led there and its length.
+    let b = m.verts[f[1].to_u64()]
+    let e2 = b.sub(m.verts[f[0].to_u64()])
+    let l2 = e2.len()
+    let i: u64 = 0
+    while i < k {
+        let e1 = e2
+        let l1 = l2
+        let j = i + 2
+        let c = m.verts[f[if j < k { j } else { j - k }].to_u64()]
+        e2 = c.sub(b)
+        l2 = e2.len()
+        b = c
+        let cr = e1.cross(e2).dot(n)
+        let scale = l1 * l2
+        if cr < -1e-9 * scale {
+            return (false, collinear)
+        }
+        if cr <= 1e-9 * scale {
+            collinear = true
+        }
+        i += 1
+    }
+    (true, collinear)
+}
+
+fn stl_round(x: f64) -> f64 {
+    let y = x.to_f32()
+    if std.f32.is_nan(y) {
+        0.0
+    } else {
+        y.to_f64()
+    }
+}
+
+pub fn stl_point(p: bob.math.V3) -> bob.math.V3 {
+    v3(stl_round(p.x), stl_round(p.y), stl_round(p.z))
+}
+
+pub fn faces_forward(m: Mesh, t: [u32; 3], n: bob.math.V3) -> bool {
+    let a = m.verts[t[0].to_u64()]
+    let b = m.verts[t[1].to_u64()]
+    let c = m.verts[t[2].to_u64()]
+    b.sub(a).cross(c.sub(a)).dot(n) > 0.0
+}
+
+const NONE_U64: u64 = 0xffff_ffff_ffff_ffff
+const U32MAX: u32 = 0xffff_ffff
+
+/// Clips the ears of a ring of corners 0..n, always the one with the lowest index. A corner that
+/// is no ear stays so until one of its neighbours goes, or the point found in its triangle does,
+/// so only then is it picked again.
+pub struct Ears {
+    /// The corners on each side; next is NONE_U64 once a corner is clipped.
+    pub prev: Vec<u64>,
+    pub next: Vec<u64>,
+    /// How many corners are left.
+    pub left: u64,
+    /// Corners to look at, a bit each, none of them before word `at`.
+    todo: Vec<u64>,
+    at: u64,
+    /// The point found in each corner's triangle. The corners a point was found for hang on it
+    /// (`head`) as a list of (corner, next entry).
+    blocked: Vec<u64>,
+    head: Vec<u64>,
+    list: Vec<(u64, u64)>,
+}
+
+pub fn Ears.new(n: u64) -> Ears {
+    let e = Ears { prev: iota(n), next: iota(n), left: n, todo: filled_u64((n + 63) / 64, 0), at: 0, blocked: filled_u64(n, NONE_U64), head: filled_u64(n, NONE_U64), list: Vec.new() }
+    let i: u64 = 0
+    while i < n {
+        let j = (i + 1) % n
+        e.next[i] = j
+        e.prev[j] = i
+        e.mark(i)
+        i += 1
+    }
+    e.at = 0
+    e
+}
+
+pub fn Ears.mark(mut e: Ears, i: u64) {
+    let w = i / 64
+    e.todo[w] = e.todo[w] | (1u64 << (i % 64))
+    if w < e.at {
+        e.at = w
+    }
+}
+
+/// The next corner to look at, or None if no corner is an ear.
+pub fn Ears.pick(mut e: Ears) -> Option<u64> {
+    while e.at < e.todo.len() {
+        let w = e.todo[e.at]
+        if w != 0 {
+            e.todo[e.at] = w & (w - 1)
+            return .Some(e.at * 64 + w.trailing_zeros())
+        }
+        e.at += 1
+    }
+    .None
+}
+
+/// What keeps picked corner i from being an ear: itself if it is not convex, a point in its
+/// triangle, or NONE_U64 for nothing, and then it is clipped.
+pub fn Ears.found(mut e: Ears, i: u64, q: u64) {
+    e.blocked[i] = q
+    if q == i {
+        return
+    }
+    if q != NONE_U64 {
+        e.list.push((i, e.head[q]))
+        e.head[q] = e.list.len() - 1
+        return
+    }
+    let a = e.prev[i]
+    let c = e.next[i]
+    e.next[a] = c
+    e.prev[c] = a
+    e.next[i] = NONE_U64
+    e.left -= 1
+    e.mark(a)
+    e.mark(c)
+    let en = e.head[i]
+    while en != NONE_U64 {
+        let pair = e.list[en]
+        let j = pair.0
+        let more = pair.1
+        if e.blocked[j] == i && e.next[j] != NONE_U64 {
+            e.mark(j)
+        }
+        en = more
+    }
+}
+
+/// The corners left, in order.
+pub fn Ears.rest(e: Ears) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(e.left)
+    let i: u64 = 0
+    while i < e.next.len() {
+        if e.next[i] != NONE_U64 {
+            out.push(i)
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn ear_clip(m: Mesh, f: Vec<u32>, mut out: Vec<[u32; 3]>) {
+    let p: Vec<bob.math.V3> = Vec.new()
+    for v in f {
+        p.push(m.verts[v.to_u64()])
+    }
+    let start = out.len()
+    let r = clip_ears(p, m.face_normal(f), 1e-14, mut out)
+    // Any corners left past three have no ear: they become a fan.
+    let j: u64 = 1
+    while j + 1 < r.len() {
+        out.push([r[0].to_u32(), r[j].to_u32(), r[j + 1].to_u32()])
+        j += 1
+    }
+    let idx = start
+    while idx < out.len() {
+        let t = out[idx]
+        out[idx] = [f[t[0].to_u64()], f[t[1].to_u64()], f[t[2].to_u64()]]
+        idx += 1
+    }
+}
+
+/// Corners of an outline from which on a grid finds those near a triangle sooner.
+const MANY: u64 = 256
+
+/// Clips the ears of the outline `ps` around the normal n, whose triangles go to `out`, until
+/// three corners are left or none is an ear; gives those left. An ear has more than `least` area.
+pub fn clip_ears(ps: Vec<bob.math.V3>, n: bob.math.V3, least: f64, mut out: Vec<[u32; 3]>) -> Vec<u64> {
+    let e = Ears.new(ps.len())
+    let lo_z: f64 = 1e300
+    let hi_z: f64 = -1e300
+    for p in ps {
+        lo_z = fmin(lo_z, p.dot(n))
+        hi_z = fmax(hi_z, p.dot(n))
+    }
+    let ext = extent(ps)
+    let size = ext.1.sub(ext.0).max(bob.math.V3.splat(1e-9))
+    // Rounding, and how far the outline is from flat: a corner counts wherever it is along n.
+    let pad = 1e-6 * (size.x + size.y + size.z) + (hi_z - lo_z) / n.len()
+    // Many corners are looked up in a grid, few one after the other.
+    let use_g = e.left > MANY
+    let boxes: Vec<(bob.math.V3, bob.math.V3)> = Vec.new()
+    if use_g {
+        for p in ps {
+            boxes.push((p, p))
+        }
+    }
+    let g = bob.csg.Grid.new(boxes)
+    let near: Vec<u32> = Vec.new()
+    while e.left > 3 {
+        let pick = e.pick()
+        let ib = match pick {
+            .Some(x) => x,
+            .None => break,
+        }
+        let ia = e.prev[ib]
+        let ic = e.next[ib]
+        let a = ps[ia]
+        let b = ps[ib]
+        let c = ps[ic]
+        let area = b.sub(a).cross(c.sub(if least > 0.0 { b } else { a })).dot(n)
+        let q = ib
+        if area > least {
+            // Without an angle under 1e-6, rounding cannot put a point more than `pad`
+            // outside the triangle's box inside the triangle: only points in the box matter.
+            let wide = area > 1e-6 * n.len() * fmax(a.sub(b).len2(), fmax(b.sub(c).len2(), c.sub(a).len2()))
+            let lo2 = a.min(b).min(c)
+            let hi2 = a.max(b).max(c)
+            // The first one after ic, or in csg's rings the first.
+            let round = !wide || least > 0.0
+            q = NONE_U64
+            if wide && e.left > MANY && use_g {
+                g.query(lo2, hi2, pad, mut near)
+                for ii in near {
+                    let i = ii.to_u64()
+                    if (q == NONE_U64 || (round && q < ic && i > ic)) && e.next[i] != NONE_U64 {
+                        let p = ps[i]
+                        if !v_eq(p, a) && !v_eq(p, b) && !v_eq(p, c) && point_in_tri(p, a, b, c, n) {
+                            q = i
+                        }
+                    }
+                }
+            } else {
+                let low = lo2.sub(bob.math.V3.splat(pad))
+                let i = e.next[ic]
+                while i != ia && (q == NONE_U64 || !round) {
+                    let p = ps[i]
+                    if (!wide || (p.x >= low.x && p.y >= low.y && p.z >= low.z && p.x - pad <= hi2.x && p.y - pad <= hi2.y && p.z - pad <= hi2.z))
+                        && i < q
+                        && !v_eq(p, a) && !v_eq(p, b) && !v_eq(p, c)
+                        && point_in_tri(p, a, b, c, n) {
+                        q = i
+                    }
+                    i = e.next[i]
+                }
+            }
+        }
+        if q == NONE_U64 {
+            out.push([ia.to_u32(), ib.to_u32(), ic.to_u32()])
+        }
+        e.found(ib, q)
+    }
+    e.rest()
+}
+
+pub fn point_in_tri(p: bob.math.V3, a: bob.math.V3, b: bob.math.V3, c: bob.math.V3, n: bob.math.V3) -> bool {
+    let e0 = b.sub(a).cross(p.sub(a)).dot(n)
+    let e1 = c.sub(b).cross(p.sub(b)).dot(n)
+    let e2 = a.sub(c).cross(p.sub(c)).dot(n)
+    e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0
+}
+
+// ---------------------------------------------------------------- primitives
+
+pub fn make_box(sx: f64, sy: f64, sz: f64) -> Mesh {
+    let m = Mesh.new()
+    let hx = sx * 0.5
+    let hy = sy * 0.5
+    let hz = sz * 0.5
+    let i: u64 = 0
+    while i < 8 {
+        let x = if i & 1 != 0 { hx } else { -hx }
+        let y = if i & 2 != 0 { hy } else { -hy }
+        let z = if i & 4 != 0 { hz } else { -hz }
+        m.add_vert(v3(x, y, z))
+        i += 1
+    }
+    m.quad(0u32, 2u32, 3u32, 1u32) // -z
+    m.quad(4u32, 5u32, 7u32, 6u32) // +z
+    m.quad(0u32, 1u32, 5u32, 4u32) // -y
+    m.quad(2u32, 6u32, 7u32, 3u32) // +y
+    m.quad(0u32, 4u32, 6u32, 2u32) // -x
+    m.quad(1u32, 3u32, 7u32, 5u32) // +x
+    m
+}
+
+/// Surface of revolution around Z from a profile of (r, z) points, bottom to top.
+/// Points with r == 0 become poles. Returns a closed mesh when the profile starts
+/// and ends on the axis, otherwise caps both ends with flat discs.
+pub fn revolve(profile: Vec<(f64, f64)>, segs: u64, phase: f64) -> Mesh {
+    let m = Mesh.new()
+    let n = profile.len()
+    if n < 2 || segs < 3 {
+        return m
+    }
+    // A profile that ends where it starts turns into a ring with no caps.
+    let closed = n > 3 && profile[0].0 == profile[n - 1].0 && profile[0].1 == profile[n - 1].1
+    if closed {
+        n -= 1
+    }
+    let ring_start: Vec<i64> = Vec.new()
+    let i: u64 = 0
+    while i < n {
+        let r = profile[i].0
+        let z = profile[i].1
+        if r.abs() < 1e-12 {
+            let id = m.add_vert(v3(0.0, 0.0, z))
+            ring_start.push(0i64 - id.to_i64() - 1)
+        } else {
+            let base = m.verts.len().to_i64()
+            let j: u64 = 0
+            while j < segs {
+                let a = phase + 2.0 * PI * j.to_f64() / segs.to_f64()
+                m.add_vert(v3(r * a.cos(), r * a.sin(), z))
+                j += 1
+            }
+            ring_start.push(base)
+        }
+        i += 1
+    }
+    i = 0
+    while i + 1 < n || (closed && i < n) {
+        let a = ring_start[i]
+        let b = ring_start[(i + 1) % n]
+        let j: u64 = 0
+        while j < segs {
+            let jn = (j + 1) % segs
+            if a < 0 && b < 0 {
+                break
+            } else if a < 0 {
+                let p = (0i64 - a - 1).to_u32()
+                let f = Vec.with_capacity<u32>(3)
+                f.push(p)
+                f.push((b + jn.to_i64()).to_u32())
+                f.push((b + j.to_i64()).to_u32())
+                m.faces.push(f)
+            } else if b < 0 {
+                let p = (0i64 - b - 1).to_u32()
+                let f = Vec.with_capacity<u32>(3)
+                f.push((a + j.to_i64()).to_u32())
+                f.push((a + jn.to_i64()).to_u32())
+                f.push(p)
+                m.faces.push(f)
+            } else {
+                let f = Vec.with_capacity<u32>(4)
+                f.push((a + j.to_i64()).to_u32())
+                f.push((a + jn.to_i64()).to_u32())
+                f.push((b + jn.to_i64()).to_u32())
+                f.push((b + j.to_i64()).to_u32())
+                m.faces.push(f)
+            }
+            j += 1
+        }
+        i += 1
+    }
+    // Caps.
+    let first = ring_start[0]
+    if first >= 0 && !closed {
+        let f: Vec<u32> = Vec.with_capacity(segs)
+        let j = segs
+        while j > 0 {
+            j -= 1
+            f.push((first + j.to_i64()).to_u32())
+        }
+        m.faces.push(f)
+    }
+    let last = ring_start[n - 1]
+    if last >= 0 && !closed {
+        let f: Vec<u32> = Vec.with_capacity(segs)
+        let j: u64 = 0
+        while j < segs {
+            f.push((last + j.to_i64()).to_u32())
+            j += 1
+        }
+        m.faces.push(f)
+    }
+    // Orientation: make the volume positive.
+    m.orient()
+    m
+}
+
+pub fn make_cyl(r: f64, h: f64, segs: u64) -> Mesh {
+    let prof: Vec<(f64, f64)> = Vec.new()
+    prof.push((r, -h * 0.5))
+    prof.push((r, h * 0.5))
+    revolve(prof, segs, 0.0)
+}
+
+pub fn make_cone(r0: f64, r1: f64, h: f64, segs: u64) -> Mesh {
+    let prof: Vec<(f64, f64)> = Vec.new()
+    prof.push((r0, -h * 0.5))
+    prof.push((r1, h * 0.5))
+    revolve(prof, segs, 0.0)
+}
+
+/// Sculta's screw thread: a shaft along +z from 0 to `h`, `rings + 1` rings of `segs` points.
+/// The radius rises from `r0` to `r1` over a trapezoid that advances one `p` per turn (root
+/// flat, flank, crest and flank over 0.12, 0.32, 0.12 and 0.32 of it), faded out over 0.35 `p`
+/// at each end so both caps are circles.
+pub fn make_thread(r0: f64, r1: f64, pitch: f64, h: f64, segs: u64, rings: u64) -> Mesh {
+    let m = Mesh.new()
+    let i: u64 = 0
+    while i <= rings {
+        let z = i.to_f64() / rings.to_f64() * h
+        let fade = clamp(fmin(z, h - z) / (pitch * 0.35), 0.0, 1.0)
+        let j: u64 = 0
+        while j < segs {
+            let f = j.to_f64() / segs.to_f64()
+            let a = 2.0 * PI * f
+            let ph0 = z / pitch - f
+            let ph = ph0 - std.f64.floor(ph0)
+            let w = clamp(fmin(ph - 0.12, 0.88 - ph) / 0.32, 0.0, 1.0)
+            let r = r0 + (r1 - r0) * w * fade
+            m.add_vert(v3(r * a.cos(), r * a.sin(), z))
+            j += 1
+        }
+        i += 1
+    }
+    let i: u64 = 0
+    while i < rings {
+        let j: u64 = 0
+        while j < segs {
+            let a = i * segs
+            let b = a + segs
+            let k = (j + 1) % segs
+            let q = [a + j, a + k, b + k, b + j]
+            let p0 = m.verts[q[0]]
+            let p1 = m.verts[q[1]]
+            let p2 = m.verts[q[2]]
+            let p3 = m.verts[q[3]]
+            // Split along the shorter diagonal, as Sculta does, since the quads are not flat.
+            let s = if p0.sub(p2).len2() <= p1.sub(p3).len2() { 0u64 } else { 1u64 }
+            m.tri(q[s].to_u32(), q[s + 1].to_u32(), q[s + 2].to_u32())
+            m.tri(q[s].to_u32(), q[s + 2].to_u32(), q[(s + 3) % 4].to_u32())
+            j += 1
+        }
+        i += 1
+    }
+    let top = rings * segs
+    let lo: Vec<u32> = Vec.with_capacity(segs)
+    let hi: Vec<u32> = Vec.with_capacity(segs)
+    let j: u64 = 0
+    while j < segs {
+        lo.push((segs - 1 - j).to_u32())
+        hi.push((top + j).to_u32())
+        j += 1
+    }
+    m.faces.push(lo)
+    m.faces.push(hi)
+    m
+}
+
+pub fn make_pipe(ro: f64, ri: f64, h: f64, segs: u64) -> Mesh {
+    let m = Mesh.new()
+    let hz = h * 0.5
+    let j: u64 = 0
+    while j < segs {
+        let a = 2.0 * PI * j.to_f64() / segs.to_f64()
+        let c = a.cos()
+        let s = a.sin()
+        m.add_vert(v3(ro * c, ro * s, -hz))
+        m.add_vert(v3(ro * c, ro * s, hz))
+        m.add_vert(v3(ri * c, ri * s, -hz))
+        m.add_vert(v3(ri * c, ri * s, hz))
+        j += 1
+    }
+    j = 0
+    while j < segs {
+        let a = (j * 4).to_u32()
+        let b = (((j + 1) % segs) * 4).to_u32()
+        m.quad(a, b, b + 1, a + 1) // outer
+        m.quad(a + 2, a + 3, b + 3, b + 2) // inner
+        m.quad(a + 1, b + 1, b + 3, a + 3) // top
+        m.quad(a, a + 2, b + 2, b) // bottom
+        j += 1
+    }
+    m
+}
+
+pub fn make_sphere(r: f64, segs: u64, rings: u64) -> Mesh {
+    let prof: Vec<(f64, f64)> = Vec.new()
+    let i: u64 = 0
+    while i <= rings {
+        let t = -PI * 0.5 + PI * i.to_f64() / rings.to_f64()
+        let rr = if i == 0 || i == rings { 0.0 } else { r * t.cos() }
+        prof.push((rr, r * t.sin()))
+        i += 1
+    }
+    revolve(prof, segs, 0.0)
+}
+
+/// Heightfield value at (x, y) in noise units: eroded fbm (slopes damp the
+/// finer octaves, as in Quilez's terrain) or a ridged multifractal.
+pub fn terrain_h(x: f64, y: f64, z: f64, oct: u64, ridged: f64) -> f64 {
+    let s: f64 = 0.0
+    let a: f64 = 0.5
+    let w: f64 = 1.0
+    let g = bob.math.V3.zero()
+    let px = x
+    let py = y
+    let i: u64 = 0
+    while i < oct {
+        let res = bob.render.value_noise(v3(px, py, z))
+        let n = res.0
+        let dn = res.1
+        let r0 = 1.0 - std.f64.abs(2.0 * n - 1.0)
+        let r = r0 * r0 * w
+        w = clamp(r * 2.0, 0.0, 1.0)
+        g = g.add(dn.mul(a))
+        s += a * (ridged * r + (1.0 - ridged) * (2.0 * n - 1.0) / (1.0 + g.x * g.x + g.y * g.y))
+        let qx = px * 1.6 - py * 1.2 + 3.1
+        py = px * 1.2 + py * 1.6 + 7.7
+        px = qx
+        a *= 0.5
+        i += 1
+    }
+    s
+}
+
+pub fn smooth_step(a: f64, b: f64, x: f64) -> f64 {
+    let t = clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Watertight heightfield solid over [-sx/2, sx/2] x [-sy/2, sy/2], peaks at `height`,
+/// flat ground at z = 0 and a thin base below. `falloff` (fraction of the size) fades the
+/// relief to flat ground at the edges; `flat` = (x, y, r) carves a shallow basin. Built as
+/// rows along y, each a closed loop (the profile, then two base corners), joined by quads.
+pub fn make_terrain(sx: f64, sy: f64, height: f64, res: u64, seed: f64, oct: u64, ridged: f64, falloff: f64, feature: f64, flat: bob.math.V3) -> Mesh {
+    let long = fmax(sx, sy)
+    let nx = fmax(2.0, std.f64.round(res.to_f64() * sx / long)).to_u64()
+    let ny = fmax(2.0, std.f64.round(res.to_f64() * sy / long)).to_u64()
+    let f = if feature > 0.0 { feature } else { long * 0.3 }
+    let dip = if flat.z > 0.0 { height * 0.03 } else { 0.0 }
+    let zb = -dip - height * 0.005
+    let w = nx + 3
+    let m = Mesh.new()
+    let lo: f64 = 1e300
+    let hi: f64 = -1e300
+    let k: u64 = 0
+    while k < w * (ny + 1) {
+        let i = k % w
+        let ix = if i > nx { (nx + 2 - i) * nx } else { i }
+        let x = sx * (ix.to_f64() / nx.to_f64() - 0.5)
+        let y = sy * ((k / w).to_f64() / ny.to_f64() - 0.5)
+        let h = if i > nx { zb } else { terrain_h(x / f + 0.37, y / f + 0.61, seed * 3.71 + 0.5, oct, ridged) }
+        if i <= nx {
+            lo = fmin(lo, h)
+            hi = fmax(hi, h)
+        }
+        m.add_vert(v3(x, y, h))
+        k += 1
+    }
+    k = 0
+    while k < m.verts.len() {
+        let p = m.verts[k]
+        if k % w <= nx {
+            let h0 = (p.z - lo) / fmax(hi - lo, 1e-9)
+            let h = h0 * std.f64.sqrt(h0) * height
+            let d = fmin(sx * 0.5 - p.x.abs(), sy * 0.5 - p.y.abs()) / fmax(falloff * long, 1e-12)
+            h *= smooth_step(0.0, 1.0, d)
+            let d2 = v3(p.x - flat.x, p.y - flat.y, 0.0).len() / fmax(flat.z, 1e-12)
+            let b = dip * fmax(1.0 - d2 * d2, 0.0)
+            let znew = (h + b) * smooth_step(1.0, 2.0, d2) - b
+            let p2 = p
+            p2.z = znew
+            m.verts[k] = p2
+        }
+        k += 1
+    }
+    let first: Vec<u32> = Vec.with_capacity(w)
+    let last: Vec<u32> = Vec.with_capacity(w)
+    let top = ny * w
+    k = 0
+    while k < w {
+        first.push((w - 1 - k).to_u32())
+        last.push((top + k).to_u32())
+        let j: u64 = 0
+        while j < ny {
+            let a = (j * w + k).to_u32()
+            let b = (j * w + (k + 1) % w).to_u32()
+            let wu = w.to_u32()
+            m.quad(a, b, b + wu, a + wu)
+            j += 1
+        }
+        k += 1
+    }
+    m.faces.push(first)
+    m.faces.push(last)
+    m.smooth = 70.0
+    m
+}
+
+pub fn make_torus(big_r: f64, r: f64, segs: u64, rings: u64) -> Mesh {
+    let m = Mesh.new()
+    let i: u64 = 0
+    while i < segs {
+        let u = 2.0 * PI * i.to_f64() / segs.to_f64()
+        let j: u64 = 0
+        while j < rings {
+            let v = 2.0 * PI * j.to_f64() / rings.to_f64()
+            let rr = big_r + r * v.cos()
+            m.add_vert(v3(rr * u.cos(), rr * u.sin(), r * v.sin()))
+            j += 1
+        }
+        i += 1
+    }
+    i = 0
+    while i < segs {
+        let j: u64 = 0
+        while j < rings {
+            let a = (i * rings + j).to_u32()
+            let b = (((i + 1) % segs) * rings + j).to_u32()
+            let c = (((i + 1) % segs) * rings + (j + 1) % rings).to_u32()
+            let d = (i * rings + (j + 1) % rings).to_u32()
+            m.quad(a, b, c, d)
+            j += 1
+        }
+        i += 1
+    }
+    m.orient()
+    m
+}
+
+pub fn make_icosphere(r: f64, subdiv: u64) -> Mesh {
+    let t = (1.0 + std.f64.sqrt(5.0)) / 2.0
+    let verts: Vec<bob.math.V3> = Vec.new()
+    verts.push(v3(-1.0, t, 0.0))
+    verts.push(v3(1.0, t, 0.0))
+    verts.push(v3(-1.0, -t, 0.0))
+    verts.push(v3(1.0, -t, 0.0))
+    verts.push(v3(0.0, -1.0, t))
+    verts.push(v3(0.0, 1.0, t))
+    verts.push(v3(0.0, -1.0, -t))
+    verts.push(v3(0.0, 1.0, -t))
+    verts.push(v3(t, 0.0, -1.0))
+    verts.push(v3(t, 0.0, 1.0))
+    verts.push(v3(-t, 0.0, -1.0))
+    verts.push(v3(-t, 0.0, 1.0))
+    let tris: Vec<[u32; 3]> = Vec.new()
+    tris.push([0u32, 11u32, 5u32])
+    tris.push([0u32, 5u32, 1u32])
+    tris.push([0u32, 1u32, 7u32])
+    tris.push([0u32, 7u32, 10u32])
+    tris.push([0u32, 10u32, 11u32])
+    tris.push([1u32, 5u32, 9u32])
+    tris.push([5u32, 11u32, 4u32])
+    tris.push([11u32, 10u32, 2u32])
+    tris.push([10u32, 7u32, 6u32])
+    tris.push([7u32, 1u32, 8u32])
+    tris.push([3u32, 9u32, 4u32])
+    tris.push([3u32, 4u32, 2u32])
+    tris.push([3u32, 2u32, 6u32])
+    tris.push([3u32, 6u32, 8u32])
+    tris.push([3u32, 8u32, 9u32])
+    tris.push([4u32, 9u32, 5u32])
+    tris.push([2u32, 4u32, 11u32])
+    tris.push([6u32, 2u32, 10u32])
+    tris.push([8u32, 6u32, 7u32])
+    tris.push([9u32, 8u32, 1u32])
+    let s: u64 = 0
+    while s < subdiv {
+        let cache: Vec<(u32, u32, u32)> = Vec.new()
+        let nt: Vec<[u32; 3]> = Vec.new()
+        for tri in tris {
+            let mids = [0u32, 0u32, 0u32]
+            let ee: u64 = 0
+            while ee < 3 {
+                let a = tri[ee]
+                let b = tri[(ee + 1) % 3]
+                let lo = if a < b { a } else { b }
+                let hi = if a < b { b } else { a }
+                let found: u32 = U32MAX
+                for cc in cache {
+                    if cc.0 == lo && cc.1 == hi {
+                        found = cc.2
+                        break
+                    }
+                }
+                if found == U32MAX {
+                    let p = verts[lo.to_u64()].add(verts[hi.to_u64()]).mul(0.5)
+                    verts.push(p)
+                    found = (verts.len() - 1).to_u32()
+                    cache.push((lo, hi, found))
+                }
+                mids[ee] = found
+                ee += 1
+            }
+            nt.push([tri[0], mids[0], mids[2]])
+            nt.push([tri[1], mids[1], mids[0]])
+            nt.push([tri[2], mids[2], mids[1]])
+            nt.push([mids[0], mids[1], mids[2]])
+        }
+        tris = nt
+        s += 1
+    }
+    let m = Mesh.new()
+    for p in verts {
+        m.add_vert(p.norm().mul(r))
+    }
+    for tri in tris {
+        m.tri(tri[0], tri[1], tri[2])
+    }
+    m
+}
+
+/// Prism from a 2D polygon (counter-clockwise), between z0 and z1.
+pub fn extrude2d(pts: Vec<(f64, f64)>, z0: f64, z1: f64) -> Mesh {
+    // Bottom below top whichever order they come in, or the solid is inside out.
+    let zb = fmin(z0, z1)
+    let zt = fmax(z0, z1)
+    let m = Mesh.new()
+    let n = pts.len()
+    let area: f64 = 0.0
+    let i: u64 = 0
+    while i < n {
+        let x0 = pts[i].0
+        let y0 = pts[i].1
+        let x1 = pts[(i + 1) % n].0
+        let y1 = pts[(i + 1) % n].1
+        area += x0 * y1 - x1 * y0
+        i += 1
+    }
+    let ccw = area > 0.0
+    i = 0
+    while i < n {
+        let idx = if ccw { i } else { n - 1 - i }
+        let x = pts[idx].0
+        let y = pts[idx].1
+        m.add_vert(v3(x, y, zb))
+        m.add_vert(v3(x, y, zt))
+        i += 1
+    }
+    let bottom: Vec<u32> = Vec.new()
+    let top: Vec<u32> = Vec.new()
+    i = 0
+    while i < n {
+        bottom.push(((n - 1 - i) * 2).to_u32())
+        top.push((i * 2 + 1).to_u32())
+        let a = (i * 2).to_u32()
+        let b = (((i + 1) % n) * 2).to_u32()
+        m.quad(a, b, b + 1, a + 1)
+        i += 1
+    }
+    m.faces.push(bottom)
+    m.faces.push(top)
+    m
+}
+
+/// Circular tube along a polyline path.
+pub fn tube(path_in: Vec<bob.math.V3>, r: f64, segs: u64, closed: bool) -> Mesh {
+    let sc: Vec<f64> = Vec.new()
+    sc.push(1.0)
+    sweep(path_in, circle(r, segs), sc, 0.0, closed, false)
+}
+
+/// `n` points on a circle of radius `r` around the origin, counter-clockwise from +x.
+pub fn circle(r: f64, n: u64) -> Vec<(f64, f64)> {
+    let v: Vec<(f64, f64)> = Vec.with_capacity(n)
+    let j: u64 = 0
+    while j < n {
+        let a = 2.0 * PI * j.to_f64() / n.to_f64()
+        v.push((r * a.cos(), r * a.sin()))
+        j += 1
+    }
+    v
+}
+
+/// The value at `f` (0..1) of values spread evenly from start to end, linearly between them.
+pub fn spread(v: Vec<f64>, f: f64) -> f64 {
+    let n = v.len()
+    if n < 2 {
+        return if n == 1 { v[0] } else { 1.0 }
+    }
+    let x = clamp(f, 0.0, 1.0) * (n - 1).to_f64()
+    let xu = x.to_u64()
+    let i = if xu > n - 2 { n - 2 } else { xu }
+    let a = v[i]
+    a + (v[i + 1] - a) * (x - i.to_f64())
+}
+
+/// `v` turned by the rotation that takes direction `a` to `b` (unchanged when they are parallel).
+pub fn turn(v: bob.math.V3, a: bob.math.V3, b: bob.math.V3) -> bob.math.V3 {
+    let ax = a.cross(b)
+    let s = ax.len()
+    if s <= 1e-9 {
+        return v
+    }
+    let k = ax.mul(1.0 / s)
+    let g = std.f64.atan2(s, clamp(a.dot(b), -1.0, 1.0))
+    v.mul(g.cos()).add(k.cross(v).mul(g.sin())).add(k.mul(k.dot(v) * (1.0 - g.cos()))).norm()
+}
+
+/// Sweeps a closed 2D profile along a polyline: the profile's x and y lie across the path and are
+/// carried along it by parallel transport. Ring i of n is scaled by `scale` (values spread evenly
+/// over the points) and turned by `twist` degrees times i / (n - 1). `up` starts the frame as
+/// Sculta does: x along d x Z (d x X when the start is within about 26 degrees of vertical) and y
+/// along d x x, where d is the start direction (p1 - p[n-1] on a closed path).
+pub fn sweep(path_in: Vec<bob.math.V3>, prof: Vec<(f64, f64)>, scale: Vec<f64>, twist: f64, closed: bool, up: bool) -> Mesh {
+    // Repeated points have no direction; drop them (and a closing point equal to the first).
+    let size: f64 = 1.0
+    for p in prof {
+        size = fmax(size, fmax(p.0.abs(), p.1.abs()))
+    }
+    let tol = 1e-12 * size
+    let path: Vec<bob.math.V3> = Vec.with_capacity(path_in.len())
+    for p in path_in {
+        if path.is_empty() || p.sub(path[path.len() - 1]).len() > tol {
+            path.push(p)
+        }
+    }
+    if closed && path.len() > 2 && path[0].sub(path[path.len() - 1]).len() <= tol {
+        let _ = (path.pop() ?? bob.math.V3.zero())
+    }
+    let n = path.len()
+    if n < 2 || prof.len() < 3 {
+        return Mesh.new()
+    }
+    // A closed sweep must span at least three points after cleaning. A
+    // repeated trip between the same two points is not a loop.
+    if closed {
+        let a = path[0]
+        let b = path[1]
+        let far = false
+        for p in path {
+            if p.sub(a).len() > tol && p.sub(b).len() > tol {
+                far = true
+            }
+        }
+        if !far {
+            return Mesh.new()
+        }
+    }
+    let d0 = path[1].sub(path[0]).norm()
+    let sd = if closed { path[1].sub(path[n - 1]).norm() } else { d0 }
+    let prev_u = if !up {
+        perp(d0)
+    } else {
+        sd.cross(if sd.z.abs() < 0.9 { vf(0.0, 0.0, 1.0) } else { vf(1.0, 0.0, 0.0) }).norm()
+    }
+    let rings: Vec<Vec<bob.math.V3>> = Vec.with_capacity(n)
+    let prev_t = d0
+    let i: u64 = 0
+    while i < n {
+        // Incoming and outgoing directions; an open path's ends have only one.
+        let has_in = closed || i > 0
+        let has_out = closed || i + 1 < n
+        let p = path[i]
+        let din0 = if has_in { p.sub(path[(i + n - 1) % n]).norm() } else { d0 }
+        let dout = if has_out { path[(i + 1) % n].sub(p).norm() } else { din0 }
+        let din = if has_in { din0 } else { dout }
+        let bis = din.add(dout)
+        let bis_len = bis.len()
+        // A closed sweep cannot form a mitre where the path doubles back.
+        if closed && up && bis_len <= 1e-9 {
+            return Mesh.new()
+        }
+        let t = if bis_len > 1e-9 { bis.norm() } else { din }
+        // Mitre a bend: the ring lies in the bisecting plane, stretched along the bend
+        // direction by 1/cos(half angle) so the tube keeps its size on both sides
+        // instead of pinching at the corner. Very sharp bends are capped at 4x.
+        let c = fmax(t.dot(din), 0.25)
+        let bend = dout.sub(din)
+        let k = if bend.len() > 1e-9 { bend.norm() } else { bob.math.V3.zero() }
+        // Parallel transport of the frame: turned with the path for sweeps, and for tubes turned
+        // through the incoming leg so the frame stays aligned through mitred corners.
+        let u = if up && i > 0 {
+            turn(prev_u, prev_t, t)
+        } else if i > 0 {
+            turn(turn(prev_u, prev_t, din), din, t)
+        } else {
+            prev_u.sub(t.mul(prev_u.dot(t))).norm()
+        }
+        prev_t = t
+        let w = t.cross(u)
+        prev_u = u
+        let f = i.to_f64() / (n - 1).to_f64()
+        let s = spread(scale, f)
+        let ang = deg(twist) * f
+        let ring: Vec<bob.math.V3> = Vec.with_capacity(prof.len())
+        for pp in prof {
+            let x = if ang == 0.0 { pp.0 } else { pp.0 * ang.cos() - pp.1 * ang.sin() }
+            let y = if ang == 0.0 { pp.1 } else { pp.0 * ang.sin() + pp.1 * ang.cos() }
+            let q = u.mul(x).add(w.mul(y)).mul(s)
+            let q2 = q.add(k.mul(q.dot(k) * (1.0 / c - 1.0)))
+            ring.push(p.add(q2))
+        }
+        rings.push(ring)
+        i += 1
+    }
+    skin(rings, closed)
+}
+
+/// Joins loops of points, all the same length, into a solid: quads between neighbours and flat caps
+/// at the ends, or the last loop joined back to the first when `closed`.
+pub fn skin(rings: Vec<Vec<bob.math.V3>>, closed: bool) -> Mesh {
+    let m = Mesh.new()
+    let n = rings.len()
+    let k: u64 = if n > 0 {
+        let kk = rings[0].len()
+        kk
+    } else {
+        0
+    }
+    if n < 2 || k < 3 {
+        return m
+    }
+    for r in rings {
+        if r.len() != k {
+            return m
+        }
+    }
+    for r in rings {
+        for p in r {
+            m.add_vert(p)
+        }
+    }
+    let spans = if closed { n } else { n - 1 }
+    let i: u64 = 0
+    while i < spans {
+        let a = i * k
+        let b = ((i + 1) % n) * k
+        let j: u64 = 0
+        while j < k {
+            let jn = (j + 1) % k
+            m.quad((a + j).to_u32(), (a + jn).to_u32(), (b + jn).to_u32(), (b + j).to_u32())
+            j += 1
+        }
+        i += 1
+    }
+    if !closed {
+        let f0: Vec<u32> = Vec.with_capacity(k)
+        let f1: Vec<u32> = Vec.with_capacity(k)
+        let j: u64 = 0
+        while j < k {
+            f0.push((k - 1 - j).to_u32())
+            f1.push(((n - 1) * k + j).to_u32())
+            j += 1
+        }
+        m.faces.push(f0)
+        m.faces.push(f1)
+    }
+    m.orient()
+    m
+}
+
+/// Vertex of grid point (r, c) in `thicken`: its front, or with `back` its back.
+pub fn gid(cols: u64, r: u64, c: u64, back: u64) -> u32 {
+    ((r * cols + c) * 2 + back).to_u32()
+}
+
+/// The (unnormalised) normal of quad (r, c) of a grid: from point (r, c) to (r + 1, c + 1), the
+/// last column wrapping round; zero when there is no such quad (`c` from `nu` up, or the last row).
+pub fn quad_n(g: Vec<Vec<bob.math.V3>>, r: u64, c: u64, nu: u64) -> bob.math.V3 {
+    if g.len() == 0 {
+        return bob.math.V3.zero()
+    }
+    if r >= g.len() - 1 || c >= nu {
+        return bob.math.V3.zero()
+    }
+    let a = g[r]
+    let b = g[r + 1]
+    let cn = (c + 1) % a.len()
+    let p0 = a[c]
+    let p2 = b[cn].sub(p0)
+    a[cn].sub(p0).cross(p2).add(p2.cross(b[c].sub(p0)))
+}
+
+/// Thickens a grid of points (rows of one length) into a solid: each point moves `a` along its
+/// normal for the front and `b` against it for the back, and rims join the two round the edge.
+/// `wrap` joins each row's last point to its first. Sculta's sheet, and its loft with a wall.
+pub fn thicken(g: Vec<Vec<bob.math.V3>>, a: f64, b: f64, wrap: bool) -> Mesh {
+    let rows = g.len()
+    let cols: u64 = if rows > 0 {
+        let cc = g[0].len()
+        cc
+    } else {
+        0
+    }
+    let m = Mesh.new()
+    if rows < 2 || cols < 2 || (wrap && cols < 3) {
+        return m
+    }
+    for row in g {
+        if row.len() != cols {
+            return m
+        }
+    }
+    // Each point's normal: the sum of its quads' normals, as Sculta takes it.
+    let nu = if wrap { cols } else { cols - 1 }
+    let nrm: Vec<bob.math.V3> = Vec.with_capacity(rows * cols)
+    let any = bob.math.V3.zero()
+    let r: u64 = 0
+    while r < rows {
+        let c: u64 = 0
+        while c < cols {
+            let cm = if c > 0 { c - 1 } else if wrap { cols - 1 } else { cols }
+            let rm = if r == 0 { NONE_U64 } else { r - 1 }
+            let n = quad_n(g, r, c, nu).add(quad_n(g, r, cm, nu)).add(quad_n(g, rm, c, nu)).add(quad_n(g, rm, cm, nu))
+            if any.len() == 0.0 && n.len() > 1e-12 {
+                any = n
+            }
+            nrm.push(n)
+            c += 1
+        }
+        r += 1
+    }
+    let k: u64 = 0
+    for row in g {
+        for p in row {
+            let n0 = if nrm[k].len() > 1e-12 { nrm[k] } else { any }
+            let n = n0.norm()
+            m.add_vert(p.add(n.mul(a)))
+            m.add_vert(p.sub(n.mul(b)))
+            k += 1
+        }
+    }
+    let l = rows - 1
+    let c: u64 = 0
+    while c < nu {
+        let cn = (c + 1) % cols
+        let r: u64 = 0
+        while r < l {
+            m.quad(gid(cols, r, c, 0), gid(cols, r, cn, 0), gid(cols, r + 1, cn, 0), gid(cols, r + 1, c, 0))
+            m.quad(gid(cols, r, c, 1), gid(cols, r + 1, c, 1), gid(cols, r + 1, cn, 1), gid(cols, r, cn, 1))
+            r += 1
+        }
+        m.quad(gid(cols, 0, c, 0), gid(cols, 0, c, 1), gid(cols, 0, cn, 1), gid(cols, 0, cn, 0))
+        m.quad(gid(cols, l, c, 0), gid(cols, l, cn, 0), gid(cols, l, cn, 1), gid(cols, l, c, 1))
+        c += 1
+    }
+    let r: u64 = 0
+    while r < l && !wrap {
+        m.quad(gid(cols, r, 0, 0), gid(cols, r + 1, 0, 0), gid(cols, r + 1, 0, 1), gid(cols, r, 0, 1))
+        m.quad(gid(cols, r, nu, 0), gid(cols, r, nu, 1), gid(cols, r + 1, nu, 1), gid(cols, r + 1, nu, 0))
+        r += 1
+    }
+    m.orient()
+    m
+}
+
+/// A loft section as Sculta takes it: counter-clockwise (keeping the first point) and with points
+/// added along its longest edges up to `n`, so its corners stay.
+pub fn loft_ring(p: Vec<(f64, f64)>, n: u64) -> Vec<bob.math.V3> {
+    let m = p.len()
+    let a2: f64 = 0.0
+    let i: u64 = 0
+    while i < m {
+        let x0 = p[i].0
+        let y0 = p[i].1
+        let x1 = p[(i + 1) % m].0
+        let y1 = p[(i + 1) % m].1
+        a2 += x0 * y1 - x1 * y0
+        i += 1
+    }
+    let q: Vec<bob.math.V3> = Vec.with_capacity(m)
+    i = 0
+    while i < m {
+        let idx = if a2 < 0.0 { (m - i) % m } else { i }
+        q.push(v3(p[idx].0, p[idx].1, 0.0))
+        i += 1
+    }
+    let cnt: Vec<u64> = filled_u64(m, 1)
+    let extra: u64 = m
+    while extra < n {
+        let best: u64 = 0
+        let step: f64 = -1.0
+        i = 0
+        while i < m {
+            let s = q[(i + 1) % m].sub(q[i]).len() / cnt[i].to_f64()
+            if s > step {
+                step = s
+                best = i
+            }
+            i += 1
+        }
+        cnt[best] = cnt[best] + 1
+        extra += 1
+    }
+    let out: Vec<bob.math.V3> = Vec.with_capacity(n)
+    i = 0
+    while i < m {
+        let c = cnt[i]
+        let k: u64 = 0
+        while k < c {
+            out.push(q[i].lerp(q[(i + 1) % m], k.to_f64() / c.to_f64()))
+            k += 1
+        }
+        i += 1
+    }
+    out
+}
+
+/// `cur` turned round (its start moved) to lie closest to `prev`, both about their centres.
+pub fn align_ring(prev: Vec<bob.math.V3>, cur: Vec<bob.math.V3>) -> Vec<bob.math.V3> {
+    let n = prev.len()
+    let pc = bob.math.V3.zero()
+    let cc = bob.math.V3.zero()
+    let i: u64 = 0
+    while i < n {
+        pc = pc.add(prev[i])
+        cc = cc.add(cur[i])
+        i += 1
+    }
+    pc = pc.mul(1.0 / n.to_f64())
+    cc = cc.mul(1.0 / n.to_f64())
+    let best: u64 = 0
+    let best_cost: f64 = 1e300
+    let s: u64 = 0
+    while s < n {
+        let cost: f64 = 0.0
+        let i2: u64 = 0
+        while i2 < n && cost < best_cost {
+            cost += cur[(i2 + s) % n].sub(cc).sub(prev[i2].sub(pc)).len2()
+            i2 += 1
+        }
+        if cost < best_cost - 1e-12 {
+            best_cost = cost
+            best = s
+        }
+        s += 1
+    }
+    let out: Vec<bob.math.V3> = Vec.with_capacity(n)
+    i = 0
+    while i < n {
+        out.push(cur[(i + best) % n])
+        i += 1
+    }
+    out
+}
+
+/// Sculta's loft: sections (z, profile) in rising z, each with `n` points or more (shorter ones
+/// gain points along their edges), turned to line up with the one below when `align`, and joined
+/// with flat caps, or as an open wall `t` thick.
+pub fn loft_z(zs: Vec<(f64, Vec<(f64, f64)>)>, n: u64, t: f64, align: bool) -> Mesh {
+    let rings: Vec<Vec<bob.math.V3>> = Vec.new()
+    let qi: u64 = 0
+    while qi < zs.len() {
+        let z = zs[qi].0
+        if zs[qi].1.len() < 3 {
+            return Mesh.new()
+        }
+        let r = loft_ring(zs[qi].1, n)
+        if align && !rings.is_empty() {
+            r = align_ring(rings[rings.len() - 1], r)
+        }
+        for q in mut r {
+            q.z = z
+        }
+        rings.push(r)
+        qi += 1
+    }
+    if t > 1e-9 {
+        thicken(rings, 0.0, t, true)
+    } else {
+        skin(rings, false)
+    }
+}
+
+/// The characters of Sculta's 5x7 text font, and each one's 7 rows (top first), 5 bits a row
+/// (left in the high bit), stored as 48 + bits.
+pub const FONT_CHARS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._:&!?',/+()"
+const FONT: str = ">AAOAAANAANAAN?@@@@@?NAAAAANO@@N@@OO@@N@@@?@@GAA>AAAOAAAO44444O7222BB<ABDHDBA@@@@@@OAKEEAAAAIECAAA>AAAAA>NAAN@@@>AAAEB=NAANDBA?@@>11NO444444AAAAAA>AAAAA:4AAAEEKAAA:4:AAAA:4444O1248@O>ACEIA>4<4444>>A168@ON11>11NBBBO222O@N11A>>@NAAA>O124888>AA>AA>>AA?11>000O00000000<<000000O0440440<BD8EB=4444404>A124044480000000044811248@@044O44024888428422248"
+
+/// The marks of accented letters, 5 rows each in `FONT`'s encoding: 3 above the letter, 2 below.
+/// None, a dot, two dots, a breve, a circumflex and a cedilla.
+const MARKS: str = "00000040000:000A>0004:0000004<"
+
+fn font_bits(src: str, i: u64) -> u64 {
+    if i < src.len() {
+        src.byte(i).to_u64() - 48
+    } else {
+        0
+    }
+}
+
+/// Where `c` (upper-cased) is in `FONT_CHARS`, or 99 for a character not there, and its place in
+/// `MARKS`. The accented letters are the Turkish ones; `tr` upper-cases i as Turkish does, dotted.
+pub fn glyph(c: u32, tr: bool) -> (u64, u64) {
+    let n = c
+    let res = match n {
+        0x69u32 if tr => (0x49u32, 1u64),
+        0x130u32 => (0x49u32, 1u64),
+        0x131u32 => (0x49u32, 0u64),
+        0xd6u32 | 0xf6u32 => (0x4fu32, 2u64),
+        0xdcu32 | 0xfcu32 => (0x55u32, 2u64),
+        0x11eu32 | 0x11fu32 => (0x47u32, 3u64),
+        0xc2u32 | 0xe2u32 => (0x41u32, 4u64),
+        0xceu32 | 0xeeu32 => (0x49u32, 4u64),
+        0xdbu32 | 0xfbu32 => (0x55u32, 4u64),
+        0xc7u32 | 0xe7u32 => (0x43u32, 5u64),
+        0x15eu32 | 0x15fu32 => (0x53u32, 5u64),
+        _ => (if n >= 0x61u32 && n <= 0x7au32 { n - 32 } else { n }, 0u64),
+    }
+    let u = res.0
+    let mark = res.1
+    let idx: u64 = 99
+    let i: u64 = 0
+    while i < FONT_CHARS.len() {
+        if FONT_CHARS.byte(i).to_u32() == u {
+            idx = i
+            break
+        }
+        i += 1
+    }
+    (idx, mark)
+}
+
+/// How many characters `s` has, or 0 if one is neither a space nor in the font.
+pub fn text_len(s: str, tr: bool) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        if c != 32u32 && glyph(c, tr).0 == 99 {
+            return 0
+        }
+        n += 1
+    }
+    n
+}
+
+/// Sculta's text3d: each row run of a glyph a box, a cell (`h` / 7) high less a 4% gap, `d` deep
+/// on z = 0, glyphs 6 cells apart and the line centred on the origin. Marks go above and below
+/// the `h` of the letters. A space leaves a blank cell.
+pub fn text3d(s: str, h: f64, d: f64, tr: bool) -> Mesh {
+    let cell = h / 7.0
+    let gx = (cell - text_len(s, tr).to_f64() * cell * 6.0) * 0.5
+    let out = Mesh.new()
+    for ch in s.chars() {
+        let g = glyph(ch, tr)
+        let k = g.0
+        let mark = g.1
+        // Rows 3 to 9 are the letter's own.
+        let r: u64 = 0
+        while r < 12 && k < 99 {
+            let bits = if r < 3 {
+                font_bits(MARKS, mark * 5 + r)
+            } else if r < 10 {
+                font_bits(FONT, k * 7 + (r - 3))
+            } else {
+                font_bits(MARKS, mark * 5 + (r - 7))
+            }
+            let c: u64 = 0
+            while c < 5 {
+                let a = c
+                while c < 5 && (bits & (16u64 >> (c & 7))) != 0 {
+                    c += 1
+                }
+                if c > a {
+                    let w = (c - a).to_f64()
+                    let p = v3(gx + (a.to_f64() + w * 0.5) * cell, (6.0 - r.to_f64()) * cell, d * 0.5)
+                    let b = make_box(w * cell - cell * 0.04, cell * 0.96, d)
+                    b.transform(bob.math.Mat.translate(p))
+                    out.append(b)
+                } else {
+                    c += 1
+                }
+            }
+            r += 1
+        }
+        gx += cell * 6.0
+    }
+    out
+}
+
+/// The point a fraction `j / n` along the span p1..p2 of a centripetal Catmull-Rom curve
+/// (Barry and Goldman's pyramid).
+pub fn span_at(p0: bob.math.V3, p1: bob.math.V3, p2: bob.math.V3, p3: bob.math.V3, j: f64, n: f64) -> bob.math.V3 {
+    let t1 = fmax(std.f64.sqrt(p1.sub(p0).len()), 1e-9)
+    let t2 = t1 + fmax(std.f64.sqrt(p2.sub(p1).len()), 1e-9)
+    let t3 = t2 + fmax(std.f64.sqrt(p3.sub(p2).len()), 1e-9)
+    let t = t1 + (t2 - t1) * j / n
+    let a1 = p0.lerp(p1, t / t1)
+    let a2 = p1.lerp(p2, (t - t1) / (t2 - t1))
+    let a3 = p2.lerp(p3, (t - t2) / (t3 - t2))
+    let b1 = a1.lerp(a2, t / t2)
+    let b2 = a2.lerp(a3, (t - t1) / (t3 - t1))
+    b1.lerp(b2, (t - t1) / (t2 - t1))
+}
+
+/// A smooth curve through the points (centripetal Catmull-Rom, which neither loops nor overshoots
+/// at uneven spacing), `n` points per span; `closed` runs back to the first point.
+pub fn spline(p: Vec<bob.math.V3>, n: u64, closed: bool) -> Vec<bob.math.V3> {
+    let m = p.len()
+    if m < 3 || n < 2 {
+        return p.clone()
+    }
+    let spans = if closed { m } else { m - 1 }
+    let out: Vec<bob.math.V3> = Vec.with_capacity(spans * n + 1)
+    let i: u64 = 0
+    while i < spans {
+        let p1 = p[i]
+        let p2 = p[(i + 1) % m]
+        // Past an open end, mirror the neighbour so the curve runs straight out.
+        let p0 = if closed || i > 0 { p[(i + m - 1) % m] } else { p1.mul(2.0).sub(p2) }
+        let p3 = if closed || i + 2 < m { p[(i + 2) % m] } else { p2.mul(2.0).sub(p1) }
+        let j: u64 = 0
+        while j < n {
+            out.push(span_at(p0, p1, p2, p3, j.to_f64(), n.to_f64()))
+            j += 1
+        }
+        i += 1
+    }
+    if !closed {
+        out.push(p[m - 1])
+    }
+    out
+}
+
+/// Apply one smoothing pass with fixed endpoints, reading the original neighbours.
+pub fn smooth_path(path: [bob.math.V3], amount: f64) -> Vec<bob.math.V3> {
+    let out: Vec<bob.math.V3> = Vec.with_capacity(path.len())
+    let i: u64 = 0
+    for p in path {
+        if i == 0 || i + 1 == path.len() {
+            out.push(p)
+        } else {
+            let q = p.mul(0.48).add(path[i - 1].mul(0.26)).add(path[i + 1].mul(0.26))
+            out.push(if amount >= 1.0 { q } else { p.lerp(q, amount) })
+        }
+        i += 1
+    }
+    out
+}
+
+/// Open path with a fixed total number of intervals, evenly spaced in the point index;
+/// `cubic` follows the same curve as spline, otherwise straight segments.
+pub fn sample_path(path: [bob.math.V3], intervals: u64, cubic: bool) -> Vec<bob.math.V3> {
+    let out: Vec<bob.math.V3> = Vec.with_capacity(intervals + 1)
+    if path.len() < 2 || intervals == 0 {
+        return out
+    }
+    let last = path.len() - 1
+    let j: u64 = 0
+    while j <= intervals {
+        let u = (j.to_f64() / intervals.to_f64()) * last.to_f64()
+        let iu = std.f64.floor(u).to_u64()
+        let i = if iu < last - 1 { iu } else { last - 1 }
+        let s = u - i.to_f64()
+        let a = path[i]
+        let b = path[i + 1]
+        if cubic {
+            // Past an open end, mirror the neighbour, as spline does.
+            let before = if i == 0 { a.mul(2.0).sub(b) } else { path[i - 1] }
+            let after = if i + 1 == last { b.mul(2.0).sub(a) } else { path[i + 2] }
+            out.push(span_at(before, a, b, after, s, 1.0))
+        } else {
+            out.push(a.lerp(b, s))
+        }
+        j += 1
+    }
+    out
+}
+
+// ------------------------------------------------------------- diagnostics
+
+/// Spatial hash of points.
+pub struct PGrid {
+    pub h: f64,
+    keys: Vec<(i64, i64, i64)>,
+    slot: Vec<u32>,
+    /// The first and last point of each key, and each point with the one after it in its cell
+    /// (u32::MAX for none).
+    ends: Vec<(u32, u32)>,
+    pts: Vec<(u32, u32)>,
+    mask: u64,
+}
+
+fn key_eq(a: (i64, i64, i64), b: (i64, i64, i64)) -> bool {
+    a.0 == b.0 && a.1 == b.1 && a.2 == b.2
+}
+
+fn key_le(a: (i64, i64, i64), b: (i64, i64, i64)) -> bool {
+    if a.0 != b.0 { return a.0 < b.0 }
+    if a.1 != b.1 { return a.1 < b.1 }
+    a.2 < b.2
+}
+
+fn cell_id_lt(ca: (i64, i64, i64), ia: u32, cb: (i64, i64, i64), ib: u32) -> bool {
+    if ca.0 != cb.0 { return ca.0 < cb.0 }
+    if ca.1 != cb.1 { return ca.1 < cb.1 }
+    if ca.2 != cb.2 { return ca.2 < cb.2 }
+    ia < ib
+}
+
+pub fn PGrid.new(h: f64) -> PGrid {
+    PGrid.with_capacity(h, 64)
+}
+
+pub fn PGrid.with_capacity(h: f64, n: u64) -> PGrid {
+    let cap: u64 = 64
+    while cap < n * 2 {
+        cap = cap * 2
+    }
+    PGrid { h: if h > 0.0 { h } else { 1.0 }, keys: Vec.new(), slot: filled_u32(cap, U32MAX), ends: Vec.new(), pts: Vec.with_capacity(n), mask: cap - 1 }
+}
+
+pub fn PGrid.key(m: PGrid, p: bob.math.V3) -> (i64, i64, i64) {
+    PGrid.cell(p, m.h)
+}
+
+pub fn PGrid.cell(p: bob.math.V3, h: f64) -> (i64, i64, i64) {
+    (PGrid.along(p.x, h), PGrid.along(p.y, h), PGrid.along(p.z, h))
+}
+
+/// The cell that x is in along any axis.
+pub fn PGrid.along(x: f64, h: f64) -> i64 {
+    let xf = x / h
+    let t = std.f64.trunc(xf)
+    let k = t.to_i64()
+    if t > xf { k - 1 } else { k }
+}
+
+/// For `join` at `eps`, with cells so large that few points have neighbours in the next.
+pub fn PGrid.for_weld(eps: f64, n: u64) -> PGrid {
+    PGrid.with_capacity(eps * 64.0, n)
+}
+
+/// The number of the point in `pts` that is within `eps` of p, or of p itself, put there now.
+/// Of several it is the one whose cell of size 4 eps comes first, and there the oldest.
+pub fn PGrid.join(mut g: PGrid, p: bob.math.V3, eps: f64, mut pts: Vec<bob.math.V3>) -> u32 {
+    // Moved, since many points have a 0, which would be where cells meet.
+    let o = eps * 24.0
+    let lo = g.key(p.add(bob.math.V3.splat(o - eps)))
+    let hi = g.key(p.add(bob.math.V3.splat(o + eps)))
+    let found: u32 = U32MAX
+    let x = lo.0
+    while x <= hi.0 {
+        let y = lo.1
+        while y <= hi.1 {
+            let z = lo.2
+            while z <= hi.2 {
+                let c = g.first((x, y, z))
+                while c != U32MAX {
+                    let pair = g.next(c)
+                    let id = pair.0
+                    c = pair.1
+                    let q = pts[id.to_u64()]
+                    if q.sub(p).len2() <= eps * eps
+                        && (found == U32MAX
+                            || cell_id_lt(PGrid.cell(q, eps * 4.0), id, PGrid.cell(pts[found.to_u64()], eps * 4.0), found)) {
+                        found = id
+                    }
+                }
+                z += 1
+            }
+            y += 1
+        }
+        x += 1
+    }
+    if found == U32MAX {
+        found = pts.len().to_u32()
+        pts.push(p)
+        let kk = if key_eq(lo, hi) { lo } else { g.key(p.add(bob.math.V3.splat(o))) }
+        g.insert_at(kk, found)
+    }
+    found
+}
+
+fn bits_u64(x: i64) -> u64 {
+    if x >= 0 {
+        x.to_u64()
+    } else {
+        let m = std.i64.wrapping_sub(0i64, x + 1)
+        std.u64.wrapping_sub(std.u64.wrapping_sub(0u64, m.to_u64()), 1)
+    }
+}
+
+pub fn PGrid.hash(k: (i64, i64, i64)) -> u64 {
+    let h = std.u64.wrapping_mul(bits_u64(k.0), 0x9E3779B97F4A7C15u64)
+    h ^= std.u64.wrapping_mul(bits_u64(k.1), 0xC2B2AE3D27D4EB4Fu64)
+    h ^= std.u64.wrapping_mul(bits_u64(k.2), 0x165667B19E3779F9u64)
+    h ^= h >> 29
+    h
+}
+
+pub fn PGrid.find(m: PGrid, k: (i64, i64, i64)) -> u64 {
+    let i = PGrid.hash(k) & m.mask
+    // The table is never more than half full, so this ends at a free slot; the count only
+    // bounds the walk if that ever failed to hold.
+    let n: u64 = 0
+    loop {
+        let s = m.slot[i]
+        if s == U32MAX || key_eq(m.keys[s.to_u64()], k) || n > m.mask {
+            return i
+        }
+        i = (i + 1) & m.mask
+        n += 1
+    }
+}
+
+/// The first point of cell k, for `next`, or U32MAX.
+pub fn PGrid.first(m: PGrid, k: (i64, i64, i64)) -> u32 {
+    let s = m.slot[m.find(k)]
+    if s == U32MAX { s } else { m.ends[s.to_u64()].0 }
+}
+
+/// The id of point i of a cell, and the next point there or U32MAX.
+pub fn PGrid.next(m: PGrid, i: u32) -> (u32, u32) {
+    m.pts[i.to_u64()]
+}
+
+pub fn PGrid.insert(mut m: PGrid, p: bob.math.V3, id: u32) {
+    let k = m.key(p)
+    m.insert_at(k, id)
+}
+
+/// `insert` for a point whose key is k.
+pub fn PGrid.insert_at(mut m: PGrid, k: (i64, i64, i64), id: u32) {
+    let i = m.find(k)
+    let s = m.slot[i]
+    let e = m.pts.len().to_u32()
+    m.pts.push((id, U32MAX))
+    if s != U32MAX {
+        let last = m.ends[s.to_u64()].1
+        let oldp = m.pts[last.to_u64()]
+        m.pts[last.to_u64()] = (oldp.0, e)
+        let olde = m.ends[s.to_u64()]
+        m.ends[s.to_u64()] = (olde.0, e)
+        return
+    }
+    m.slot[i] = m.keys.len().to_u32()
+    m.keys.push(k)
+    m.ends.push((e, e))
+    if m.keys.len() * 2 > m.slot.len() {
+        let cap = m.slot.len() * 2
+        m.slot = filled_u32(cap, U32MAX)
+        m.mask = cap - 1
+        let j: u64 = 0
+        while j < m.keys.len() {
+            let kj = m.keys[j]
+            let pos = m.find(kj)
+            m.slot[pos] = j.to_u32()
+            j += 1
+        }
+    }
+}
+
+/// Drops spikes x, y, x from a face loop. Their two edges cancel, but they pair up with
+/// other faces' edges at x-y, so the edge would look non-manifold.
+pub fn drop_spikes(mut nf: Vec<u32>) {
+    let k: u64 = 0
+    while k < nf.len() && nf.len() >= 3 {
+        let t = (k + 1) % nf.len()
+        let j = (k + 2) % nf.len()
+        if nf[k] == nf[j] {
+            let out: Vec<u32> = Vec.with_capacity(nf.len())
+            let i: u64 = 0
+            while i < nf.len() {
+                if i != t && i != j {
+                    out.push(nf[i])
+                }
+                i += 1
+            }
+            nf = out
+            k = 0
+        } else {
+            k += 1
+        }
+    }
+}
+
+/// Merge coincident vertices (within eps) and drop degenerate faces.
+pub fn weld(mut m: Mesh, eps: f64) {
+    let n = m.verts.len()
+    let grid = PGrid.for_weld(eps, n)
+    let remap: Vec<u32> = Vec.with_capacity(n)
+    let newv: Vec<bob.math.V3> = Vec.with_capacity(n)
+    for p in m.verts {
+        let id = grid.join(p, eps, mut newv)
+        remap.push(id)
+    }
+    // In place: the faces that stay move up over those that go.
+    let kept: Vec<Vec<u32>> = Vec.with_capacity(m.faces.len())
+    for f in m.faces {
+        let g: Vec<u32> = Vec.with_capacity(f.len())
+        for v in f {
+            let r = remap[v.to_u64()]
+            if g.is_empty() || g[g.len() - 1] != r {
+                g.push(r)
+            }
+        }
+        while g.len() > 1 && g[0] == g[g.len() - 1] {
+            let _ = (g.pop() ?? 0u32)
+        }
+        if g.len() >= 3 {
+            kept.push(g)
+        }
+    }
+    m.faces = kept
+    m.verts = newv
+}
+
+pub struct Report {
+    pub verts: u64,
+    pub faces: u64,
+    pub tris: u64,
+    pub boundary_edges: u64,
+    pub nonmanifold_edges: u64,
+    pub watertight: bool,
+    pub volume: f64,
+    pub area: f64,
+    pub genus: i64,
+    pub shells: u64,
+    /// The middle of the first open or non-manifold edge, to say where a leak is.
+    pub open_at: bob.math.V3,
+}
+
+/// Watertightness on the triangulation: every directed edge must be matched by
+/// exactly one reverse edge.
+pub fn report(m: Mesh) -> Report {
+    let res = m.tri_mesh()
+    let tv = res.0
+    let tris = res.1
+    let nverts = tv.len()
+    // Undirected edge keys, split by direction (a->b with a < b, or not);
+    // an edge's two counts are its run lengths in the two sorted lists.
+    // Without any where every edge has its two triangles.
+    let fk: Vec<u64> = Vec.new()
+    let bk: Vec<u64> = Vec.new()
+    let pairs = paired(tris, nverts)
+    let i: u64 = if pairs { tris.len() } else { 0 }
+    while i < tris.len() {
+        let t = tris[i]
+        i += 1
+        let e0a = t[0]
+        let e0b = t[1]
+        if e0a < e0b { fk.push(pkey(e0a, e0b)) } else { bk.push(pkey(e0b, e0a)) }
+        let e1a = t[1]
+        let e1b = t[2]
+        if e1a < e1b { fk.push(pkey(e1a, e1b)) } else { bk.push(pkey(e1b, e1a)) }
+        let e2a = t[2]
+        let e2b = t[0]
+        if e2a < e2b { fk.push(pkey(e2a, e2b)) } else { bk.push(pkey(e2b, e2a)) }
+    }
+    fk.sort()
+    bk.sort()
+    let boundary: u64 = 0
+    let nonman: u64 = 0
+    let n_edges: i64 = if pairs { tris.len().to_i64() * 3 / 2 } else { 0 }
+    let open_at = bob.math.V3.zero()
+    i = 0
+    let j: u64 = 0
+    while i < fk.len() || j < bk.len() {
+        let key = if j >= bk.len() || (i < fk.len() && fk[i] <= bk[j]) { fk[i] } else { bk[j] }
+        let fw: u64 = 0
+        while i < fk.len() && fk[i] == key {
+            fw += 1
+            i += 1
+        }
+        let bw: u64 = 0
+        while j < bk.len() && bk[j] == key {
+            bw += 1
+            j += 1
+        }
+        n_edges += 1
+        let bad = boundary + nonman == 0
+        if fw + bw == 1 {
+            boundary += 1
+        } else if !(fw == 1 && bw == 1) {
+            nonman += 1
+        }
+        if bad && boundary + nonman > 0 {
+            open_at = tv[key >> 32].lerp(tv[key & 0xffff_ffffu64], 0.5)
+        }
+    }
+    let flat: Vec<u32> = Vec.with_capacity(tris.len() * 3)
+    for t in tris {
+        flat.push(t[0])
+        flat.push(t[1])
+        flat.push(t[2])
+    }
+    let parent = shells_of(flat, nverts)
+    let used = filled_u64(nverts, 0)
+    for t in tris {
+        used[t[0].to_u64()] = 1
+        used[t[1].to_u64()] = 1
+        used[t[2].to_u64()] = 1
+    }
+    let shells: u64 = 0
+    let nv: i64 = 0
+    i = 0
+    while i < nverts {
+        if used[i] != 0 {
+            nv += 1
+            if find(mut parent, i) == i {
+                shells += 1
+            }
+        }
+        i += 1
+    }
+    let chi = nv - n_edges + tris.len().to_i64()
+    let genus = (2 * shells.to_i64() - chi) / 2
+    Report {
+        verts: m.verts.len(),
+        faces: m.faces.len(),
+        tris: tris.len(),
+        boundary_edges: boundary,
+        nonmanifold_edges: nonman,
+        watertight: closed(tris, tv.len(), boundary == 0 && nonman == 0),
+        volume: tri_volume(tv, tris),
+        area: tri_area(tv, tris),
+        genus: genus,
+        shells: shells,
+        open_at: open_at,
+    }
+}
+
+/// The number of separate pieces: groups of faces joined through shared corners.
+pub fn shells(m: Mesh) -> u64 {
+    let p = iota(m.verts.len())
+    let used = filled_u64(m.verts.len(), 0)
+    for f in m.faces {
+        for v in f {
+            let a = find(mut p, v.to_u64())
+            let b = find(mut p, f[0].to_u64())
+            p[a] = b
+            used[v.to_u64()] = 1
+        }
+    }
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < p.len() {
+        if used[i] != 0 && find(mut p, i) == i {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
+/// `report(m).watertight` without the counts, volume and area, for the modeller's own choices.
+pub fn is_watertight(m: Mesh) -> bool {
+    let res = m.tri_mesh()
+    paired(res.1, res.0.len())
+}
+
+/// The shells and genus that report(m) gives, or None if m is not watertight.
+pub fn closed_shape(m: Mesh) -> Option<(u64, i64)> {
+    let res = m.tri_mesh()
+    let tv = res.0
+    let tris = res.1
+    if !paired(tris, tv.len()) {
+        return .None
+    }
+    let used = filled_u64(tv.len(), 0)
+    let nv: i64 = 0
+    for t in tris {
+        let ti: u64 = 0
+        while ti < 3 {
+            let v = t[ti]
+            if used[v.to_u64()] == 0 {
+                used[v.to_u64()] = 1
+                nv += 1
+            }
+            ti += 1
+        }
+    }
+    let s = shells(m)
+    // A closed surface has three edges to every two triangles.
+    let chi = nv - tris.len().to_i64() / 2
+    .Some((s, (2 * s.to_i64() - chi) / 2))
+}
+
+/// What the kernel's check finds, without sorting: each corner of a triangle runs an edge out of
+/// its vertex and one into it, and the two sets of edges at a vertex must be the same, each edge
+/// there once.
+pub fn paired(tris: Vec<[u32; 3]>, nv: u64) -> bool {
+    let end = filled_u64(nv + 1, 0)
+    for t in tris {
+        let mx = t[0]
+        if t[1] > mx { mx = t[1] }
+        if t[2] > mx { mx = t[2] }
+        if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] || mx.to_u64() >= nv {
+            return false
+        }
+        let v0 = t[0].to_u64() + 1
+        end[v0] = end[v0] + 1
+        let v1 = t[1].to_u64() + 1
+        end[v1] = end[v1] + 1
+        let v2 = t[2].to_u64() + 1
+        end[v2] = end[v2] + 1
+    }
+    let v: u64 = 0
+    while v < nv {
+        end[v + 1] = end[v + 1] + end[v]
+        v += 1
+    }
+    // The vertex each corner's edge runs to, and the one its other edge comes from; end[v] moves
+    // from the start of v's corners to their end.
+    let at: Vec<(u32, u32)> = filled_pair(tris.len() * 3, (0u32, 0u32))
+    for t in tris {
+        let e0 = end[t[0].to_u64()]
+        at[e0] = (t[1], t[2])
+        end[t[0].to_u64()] = e0 + 1
+        let e1 = end[t[1].to_u64()]
+        at[e1] = (t[2], t[0])
+        end[t[1].to_u64()] = e1 + 1
+        let e2 = end[t[2].to_u64()]
+        at[e2] = (t[0], t[1])
+        end[t[2].to_u64()] = e2 + 1
+    }
+    // seen[x]: 2v + 1 if v has an edge to x, 2v + 2 once the edge back is found.
+    let seen = filled_u64(nv, 0)
+    let lo: u64 = 0
+    let vv: u64 = 0
+    while vv < nv {
+        let hi = end[vv]
+        let m = vv * 2 + 1
+        let i = lo
+        while i < hi {
+            let x = at[i].0.to_u64()
+            if seen[x] == m {
+                return false
+            }
+            seen[x] = m
+            i += 1
+        }
+        i = lo
+        while i < hi {
+            let x = at[i].1.to_u64()
+            if seen[x] != m {
+                return false
+            }
+            seen[x] = m + 1
+            i += 1
+        }
+        lo = hi
+        vv += 1
+    }
+    true
+}
+
+fn filled_pair(n: u64, val: (u32, u32)) -> Vec<(u32, u32)> {
+    let out = Vec.with_capacity<(u32, u32)>(n)
+    while out.len() < n {
+        out.push(val)
+    }
+    out
+}
+
+/// The kernel's proved check. It agrees with the edge counts above, which `bob check` also reports.
+pub fn closed(tris: Vec<[u32; 3]>, nverts: u64, counted: bool) -> bool {
+    counted && nverts <= U32MAX.to_u64() && bob.kernel.is_closed(tris.view_of(), nverts.to_u32())
+}
+
+/// Which of `n` vertices hang together by the triangles `ts`, for `find`: each points to another of
+/// its piece, one of each piece to itself.
+pub fn shells_of(ts: [u32], n: u64) -> Vec<u64> {
+    let parent = iota(n)
+    let i: u64 = 1
+    while i < ts.len() {
+        if i % 3 > 0 {
+            let a = find(mut parent, ts[i - 1].to_u64())
+            let b = find(mut parent, ts[i].to_u64())
+            if a != b {
+                parent[a] = b
+            }
+        }
+        i += 1
+    }
+    parent
+}
+
+pub fn find(mut p: Vec<u64>, xx: u64) -> u64 {
+    let x = xx
+    while p[x] != x {
+        let g = p[p[x]]
+        p[x] = g
+        x = g
+    }
+    x
+}

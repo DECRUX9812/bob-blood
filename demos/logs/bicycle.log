@@ -1,0 +1,33 @@
+OK [62085.52ms] parts=7
+- frame: F=2197 WT=ok g=3 vol=0.002952 bbox=[-0.432,-0.067,0.278]..[0.6679,0.067,0.856]
+- wheels: F=3642 WT=ok pieces=2 g=64 vol=0.002011 bbox=[-0.742,-0.055,0.018]..[0.982,0.055,0.662]
+- tyres: F=3072 WT=ok pieces=2 g=2 vol=0.006233 bbox=[-0.777,-0.022,-0.017]..[1.017,0.022,0.697]
+- chain: F=112 WT=ok g=1 vol=0.00006124 bbox=[-0.4579,-0.064,0.1984]..[0.103,-0.056,0.4015]
+- crank: F=226 WT=ok vol=0.0003545 bbox=[-0.1,-0.125,0.13]..[0.1,-0.03,0.4]
+- saddle: F=314 WT=ok vol=0.0005695 bbox=[-0.15,-0.07,0.8]..[0.12,0.07,0.885]
+- bars: F=464 WT=ok vol=0.0002109 bbox=[0.4912,-0.2478,0.84]..[0.5466,0.2478,0.9301]
+render 640x480 spp=64 bounces=6 tris=20090 lights=2 threads=4 bvh=69.7ms trace=59618.6ms denoise=2104.1ms
+wrote demos/out/bicycle.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/bicycle.png reference/bob-src/examples/bicycle.pipe"
+	User time (seconds): 60.39
+	System time (seconds): 0.21
+	Percent of CPU this job got: 97%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:02.11
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 32616
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 7678
+	Voluntary context switches: 5
+	Involuntary context switches: 15399
+	Swaps: 0
+	File system inputs: 8
+	File system outputs: 296
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

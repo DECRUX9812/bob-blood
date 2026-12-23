@@ -1,0 +1,62 @@
+// Bob: a headless 3D modeling, lighting and rendering engine for AI agents, written in Rattle.
+//
+// Every module is plain Rattle. Only the command line (`cli`) reads or writes files; the rest is
+// confined, so it can do no IO. The contracts that say what Bob computes are in the `kernel` crate.
+
+#![targets("x86_64-linux")]
+
+/// Concatenates its pieces into a `String`, one call to `text::Piece::put` for each.
+macro_rules! cat {
+    ($($piece:expr),* $(,)?) => {{
+        #[allow(unused_imports)]
+        use crate::text::Piece as _;
+        let mut out = String::new();
+        $( ($piece).put_to(&mut out); )*
+        out
+    }};
+}
+
+/// Appends its pieces to a `String`, with no `String` in between.
+macro_rules! put {
+    ($out:expr, $($piece:expr),* $(,)?) => {{
+        #[allow(unused_imports)]
+        use crate::text::Piece as _;
+        let out: &mut String = &mut $out;
+        $( ($piece).put_to(out); )*
+    }};
+}
+
+/// A text of up to 16 bytes as a `Word`, a number in the code. The text itself is not in the program,
+/// where each one takes 16 bytes or more: so this is for the short ones.
+macro_rules! w {
+    ($text:literal) => {{
+        // A constant number: one of the type `Word` would be written out as data.
+        const W: u128 = crate::text::pack($text);
+        crate::text::Word(W)
+    }};
+}
+
+mod anim;
+mod at;
+mod conv;
+mod cli;
+mod csg;
+mod decimate;
+mod export;
+mod inset;
+mod lang;
+mod math;
+mod mesh;
+mod num;
+mod packed;
+mod ops;
+mod real;
+mod render;
+mod rig;
+mod text;
+mod uv;
+
+#[unconfined]
+fn main() {
+    cli::run();
+}

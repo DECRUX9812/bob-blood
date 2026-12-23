@@ -1,0 +1,4 @@
+OK [79331.73ms] parts=1
+- teapot: F=10921 WT=ok g=1 vol=1.684 bbox=[-1.171,-0.86,-0.01127]..[1.377,0.86,1.17]
+render 640x480 spp=64 bounces=6 tris=13596 lights=2 threads=10 bvh=23.0ms trace=76117.0ms denoise=2790.4ms
+wrote demos/ref/teapot.png

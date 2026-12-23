@@ -1,0 +1,12 @@
+OK [124837.50ms] parts=9
+- checker: F=2048 WT=ok vol=0.3091 bbox=[-1.52,0.68,0]..[-0.68,1.52,0.84]
+- noise: F=2048 WT=ok vol=0.3091 bbox=[-0.42,0.68,0]..[0.42,1.52,0.84]
+- marble: F=2048 WT=ok vol=0.3091 bbox=[0.68,0.68,0]..[1.52,1.52,0.84]
+- wood: F=2048 WT=ok vol=0.3091 bbox=[-1.52,-0.42,0]..[-0.68,0.42,0.84]
+- gradient: F=2048 WT=ok vol=0.3091 bbox=[-0.42,-0.42,0]..[0.42,0.42,0.84]
+- brick: F=2048 WT=ok vol=0.3091 bbox=[0.68,-0.42,0]..[1.52,0.42,0.84]
+- voronoi: F=2048 WT=ok vol=0.3091 bbox=[-1.52,-1.52,0]..[-0.68,-0.68,0.84]
+- wave: F=2048 WT=ok vol=0.3091 bbox=[-0.42,-1.52,0]..[0.42,-0.68,0.84]
+- stripes: F=2048 WT=ok vol=0.3091 bbox=[0.68,-1.52,0]..[1.52,-0.68,0.84]
+render 640x480 spp=128 bounces=6 tris=35712 lights=2 threads=10 bvh=1256.9ms trace=122368.4ms denoise=700.2ms
+wrote demos/ref/shader_showcase.png

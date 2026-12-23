@@ -1,0 +1,278 @@
+// Conversions between number types that hold for every input.
+//
+// In plain Rattle `n as f64` asks for a proof that `n` converts exactly, and `n as u32` that it fits.
+// These say what happens otherwise: a count too large for `f64` rounds, as hardware would, and one
+// too large for its target panics, as `u32::try_from(n).unwrap()` would in Rust.
+
+use crate::real::Real;
+
+pub trait ToF64 {
+    fn f64(self) -> f64;
+    /// `f64`, inlined, for hot loops (the path tracer, the booleans). A wide `f64` is out of
+    /// line: inlined, each costs some 80 bytes.
+    fn f64_in(self) -> f64;
+}
+
+pub trait ToU32 {
+    fn u32(self) -> u32;
+    /// `u32`, inlined, for hot loops (the path tracer, the booleans). A checked `u32` is out
+    /// of line: inlined, each costs some 80 bytes.
+    fn u32_in(self) -> u32;
+}
+
+pub trait ToI64 {
+    fn i64(self) -> i64;
+}
+
+pub trait ToUsize {
+    fn usize(self) -> usize;
+}
+
+#[cold]
+#[inline(never)]
+fn too_big() -> ! {
+    panic!("number out of range")
+}
+
+macro_rules! exact_f64 {
+    ($($T:ty),*) => {$(
+        impl ToF64 for $T {
+            #[inline(always)]
+            fn f64(self) -> f64 {
+                self as f64
+            }
+            #[inline(always)]
+            fn f64_in(self) -> f64 {
+                self as f64
+            }
+        }
+    )*};
+}
+exact_f64!(u8, u16, u32, i32);
+
+macro_rules! wide_f64 {
+    ($($T:ty),*) => {$(
+        impl ToF64 for $T {
+            #[inline(never)]
+            fn f64(self) -> f64 {
+                self.f64_in()
+            }
+            #[inline(always)]
+            fn f64_in(self) -> f64 {
+                if self <= 0xffff_ffff {
+                    (self as u32) as f64
+                } else {
+                    let hi = ((self >> 32) & 0xffff_ffff) as u32;
+                    let lo = (self & 0xffff_ffff) as u32;
+                    (Real(hi as f64) * 4294967296.0 + lo as f64).0
+                }
+            }
+        }
+    )*};
+}
+wide_f64!(usize, u64);
+
+impl ToF64 for i64 {
+    #[inline(never)]
+    fn f64(self) -> f64 {
+        self.f64_in()
+    }
+    #[inline(always)]
+    fn f64_in(self) -> f64 {
+        let m = self.unsigned_abs().f64_in();
+        if self < 0 { -m } else { m }
+    }
+}
+
+impl ToF64 for u128 {
+    #[inline(always)]
+    fn f64(self) -> f64 {
+        let hi = ((self >> 64) & 0xffff_ffff_ffff_ffff) as u64;
+        let lo = (self & 0xffff_ffff_ffff_ffff) as u64;
+        (Real(hi.f64()) * 18446744073709551616.0 + lo.f64()).0
+    }
+    #[inline(always)]
+    fn f64_in(self) -> f64 {
+        self.f64()
+    }
+}
+
+macro_rules! to_u32 {
+    ($($T:ty),*) => {$(
+        impl ToU32 for $T {
+            #[inline(never)]
+            fn u32(self) -> u32 {
+                self.u32_in()
+            }
+            #[inline(always)]
+            fn u32_in(self) -> u32 {
+                if self < 0 || self > 0xffff_ffff {
+                    too_big()
+                }
+                self as u32
+            }
+        }
+    )*};
+}
+to_u32!(usize, u64, i64);
+
+impl ToU32 for u32 {
+    #[inline(always)]
+    fn u32(self) -> u32 {
+        self
+    }
+    #[inline(always)]
+    fn u32_in(self) -> u32 {
+        self
+    }
+}
+
+impl ToU32 for i32 {
+    #[inline(always)]
+    fn u32(self) -> u32 {
+        self.u32_in()
+    }
+    #[inline(always)]
+    fn u32_in(self) -> u32 {
+        if self < 0 {
+            too_big()
+        }
+        self as u32
+    }
+}
+
+macro_rules! to_i64 {
+    ($($T:ty),*) => {$(
+        impl ToI64 for $T {
+            #[inline(always)]
+            fn i64(self) -> i64 {
+                if self > 0x7fff_ffff_ffff_ffff {
+                    too_big()
+                }
+                self as i64
+            }
+        }
+    )*};
+}
+to_i64!(usize, u64);
+
+impl ToI64 for u32 {
+    #[inline(always)]
+    fn i64(self) -> i64 {
+        self as i64
+    }
+}
+
+impl ToUsize for i64 {
+    #[inline(always)]
+    fn usize(self) -> usize {
+        if self < 0 {
+            too_big()
+        }
+        self as usize
+    }
+}
+
+impl ToUsize for u64 {
+    #[inline(always)]
+    fn usize(self) -> usize {
+        self as usize
+    }
+}
+
+impl ToUsize for u32 {
+    #[inline(always)]
+    fn usize(self) -> usize {
+        self as usize
+    }
+}
+
+/// Integer arithmetic that panics on overflow, as Rust's does in a debug build. Bob uses it where a
+/// sum's bound depends on the input (a count of faces, a vertex index), and proves every other.
+pub trait Strict {
+    fn plus(self, other: Self) -> Self;
+    fn minus(self, other: Self) -> Self;
+    fn times(self, other: Self) -> Self;
+    /// `self % other`, which panics when `other` is 0.
+    fn modulo(self, other: Self) -> Self;
+    /// `self / other`, which panics when `other` is 0.
+    fn over(self, other: Self) -> Self;
+    /// One more, by a call. A loop with a call is not unrolled, which saves a kilobyte in many of the
+    /// loops that are not hot.
+    fn up(self) -> Self;
+}
+
+/// Shifts that panic when the count is past the width, as Rust's do in a debug build.
+pub trait Shift {
+    fn lsh(self, n: u32) -> Self;
+    fn rsh(self, n: u32) -> Self;
+}
+
+#[cold]
+#[inline(never)]
+fn overflow() -> ! {
+    panic!("arithmetic overflow")
+}
+
+macro_rules! strict {
+    ($($T:ty),*) => {$(
+        impl Strict for $T {
+            #[inline(always)]
+            fn plus(self, other: $T) -> $T {
+                match self.checked_add(other) {
+                    Some(v) => v,
+                    None => overflow(),
+                }
+            }
+            #[inline(always)]
+            fn minus(self, other: $T) -> $T {
+                match self.checked_sub(other) {
+                    Some(v) => v,
+                    None => overflow(),
+                }
+            }
+            #[inline(always)]
+            fn times(self, other: $T) -> $T {
+                match self.checked_mul(other) {
+                    Some(v) => v,
+                    None => overflow(),
+                }
+            }
+            #[inline(always)]
+            fn modulo(self, other: $T) -> $T {
+                match self.checked_rem(other) {
+                    Some(v) => v,
+                    None => overflow(),
+                }
+            }
+            #[inline(always)]
+            fn over(self, other: $T) -> $T {
+                match self.checked_div(other) {
+                    Some(v) => v,
+                    None => overflow(),
+                }
+            }
+            #[inline(never)]
+            fn up(self) -> $T {
+                self.plus(1)
+            }
+        }
+        impl Shift for $T {
+            #[inline(always)]
+            fn lsh(self, n: u32) -> $T {
+                match self.checked_shl(n) {
+                    Some(v) => v,
+                    None => overflow(),
+                }
+            }
+            #[inline(always)]
+            fn rsh(self, n: u32) -> $T {
+                match self.checked_shr(n) {
+                    Some(v) => v,
+                    None => overflow(),
+                }
+            }
+        }
+    )*};
+}
+strict!(usize, u64, u32, u8, i64, i32, u128);

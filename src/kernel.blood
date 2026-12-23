@@ -1,0 +1,144 @@
+namespace bob.kernel
+
+/// One directed edge from `a` to `b`, as a single number, so that edges sort and compare as integers.
+pub fn pack(a: u32, b: u32) -> u64 {
+    a.to_u64() * 4294967296u64 + b.to_u64()
+}
+
+/// The same edge, run the other way.
+pub fn flip(edge: u64) -> u64 {
+    (edge % 4294967296u64) * 4294967296u64 + edge / 4294967296u64
+}
+
+/// The three directed edges of each triangle, in order.
+pub fn edges(tris: [[u32; 3]]) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    for t in tris {
+        out.push(pack(t[0], t[1]))
+        out.push(pack(t[1], t[2]))
+        out.push(pack(t[2], t[0]))
+    }
+    out
+}
+
+/// Whether every corner of every triangle names one of the first `vertex_count` vertices.
+pub fn in_range(tris: [[u32; 3]], vertex_count: u32) -> bool {
+    for t in tris {
+        if t[0] >= vertex_count || t[1] >= vertex_count || t[2] >= vertex_count {
+            return false
+        }
+    }
+    true
+}
+
+/// For each of `count` vertices, where the edges that leave it start in `sorted`, which is in
+/// increasing order. Only a hint: what `meets` finds with it is checked.
+pub fn starts(sorted: [u64], count: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    for i in 0..count {
+        out.push(0u64)
+    }
+    let n = sorted.len()
+    let i = n
+    while i > 0 {
+        i -= 1
+        let v = sorted[i] / 4294967296u64
+        if v < count {
+            out[v] = i
+        }
+    }
+    out
+}
+
+/// Whether the edge at `next[v]` is `key`, an edge that leaves v; the next call looks one further.
+/// Looking for the reverse of each edge in increasing order asks for those that leave v in
+/// increasing order too, so in a closed surface each is the one after the last. A yes is checked
+/// before it is given, so it holds whatever `next` says.
+pub fn meets(sorted: [u64], mut next: Vec<u64>, key: u64) -> bool {
+    let v = key / 4294967296u64
+    if v >= next.len() {
+        return false
+    }
+    let i = next[v]
+    if i >= sorted.len() {
+        return false
+    }
+    next[v] = i + 1
+    sorted[i] == key
+}
+
+/// Whether the triangles form closed, edge-manifold surfaces over the first `vertex_count` vertices:
+/// no directed edge appears twice, and each one is matched by its reverse.
+pub fn is_closed(tris: [[u32; 3]], vertex_count: u32) -> bool {
+    if !in_range(tris, vertex_count) {
+        return false
+    }
+    let keys = edges(tris)
+    keys.sort_unstable()
+    // In increasing order, a repeat would sit next to itself.
+    let i: u64 = 1
+    while i < keys.len() {
+        if keys[i - 1] == keys[i] {
+            return false
+        }
+        i += 1
+    }
+    let next = starts(keys, vertex_count.to_u64())
+    let j: u64 = 0
+    while j < keys.len() {
+        let back = flip(keys[j])
+        // An edge from a vertex to itself would be its own reverse.
+        if back == keys[j] || !meets(keys, mut next, back) {
+            return false
+        }
+        j += 1
+    }
+    true
+}
+
+/// `value` as four bytes, lowest first.
+pub fn push_u32(mut out: Vec<u8>, value: u32) {
+    out.push((value % 256u32).to_u8())
+    out.push((value / 256u32 % 256u32).to_u8())
+    out.push((value / 65536u32 % 256u32).to_u8())
+    out.push((value / 16777216u32).to_u8())
+}
+
+/// Appends `fill` until the length is a multiple of four.
+pub fn pad(mut bytes: Vec<u8>, fill: u8) {
+    while bytes.len() % 4 != 0 {
+        bytes.push(fill)
+    }
+}
+
+/// A GLB file: the 12-byte header, padded JSON, and a zero-padded BIN chunk when nonempty.
+/// Returns `None` if the file would pass the format's limit of 2^32 - 1 bytes.
+pub fn glb(json: Vec<u8>, bin: Vec<u8>) -> Option<Vec<u8>> {
+    if json.len() > 4000000000 || bin.len() > 4000000000 {
+        return .None
+    }
+    let j = json.clone()
+    let b = bin.clone()
+    pad(mut j, 32u8)
+    pad(mut b, 0u8)
+    let has_bin = b.len() != 0
+    let bin_bytes: u64 = if has_bin { 8 + b.len() } else { 0 }
+    let total: u64 = 12 + 8 + j.len() + bin_bytes
+    if total > 4294967295 {
+        return .None
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>(total)
+    push_u32(mut out, 0x46546C67u32) // "glTF"
+    push_u32(mut out, 2u32)
+    push_u32(mut out, total.to_u32())
+    push_u32(mut out, j.len().to_u32())
+    push_u32(mut out, 0x4E4F534Au32) // "JSON"
+    out.push_bytes(j.view_of())
+    if !has_bin {
+        return .Some(out)
+    }
+    push_u32(mut out, b.len().to_u32())
+    push_u32(mut out, 0x004E4942u32) // "BIN\0"
+    out.push_bytes(b.view_of())
+    .Some(out)
+}

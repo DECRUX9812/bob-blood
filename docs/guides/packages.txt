@@ -1,0 +1,198 @@
+# Packages and First-Party Libraries
+
+One `package.blood` per package; `workspace.blood` groups members. `blood show` and `blood map` cover `std`, every workspace member and the packages you've added.
+
+## Manifest (`package.blood`)
+
+```blood
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "regex", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+Only `name` is required.
+
+- **Sources:** `.Blood` is one of Blood's own packages, fetched from its repository at the version that matches your compiler. `.Path { path: "../shared" }` is a workspace member's folder, relative to this one; with no `source`, the member is found by name. `.Git { url, tag | branch | rev, path? }` is a repository (`path` picks a subfolder). `package.lock` pins the exact contents.
+- **Capabilities:** leave `caps` out and the package may use whatever its `needs` add up to. Set it to allow only some of `.Fs .Net .Process .Env .Stdio .Tty .Clock .Random .Db .Scheduler`; `[]` allows none. Tests here also get `test_caps`. For a workspace dependency, your `caps` and its `Dep.caps` must both cover what it declares and passes on.
+- **External packages get nothing by default.** A direct dependency gets what its `Dep { caps }` lists. A package you don't depend on directly needs a `Grant` if it asks for access, and `via` starts at the package you added. `blood pkg add http` prints all of these lines, ready to paste. Then run `blood pkg lock`.
+- **`grants`** go in `workspace.blood`, or in `package.blood` if there's no workspace. Those in a fetched package don't count, and its `test_deps` aren't fetched.
+- **C code** needs `ffi`, `allow_ffi` or `allow_callbacks`: see `blood guide ffi`.
+- **Other fields:** `trust`, `version`, `src`, `batches`, `unloaded`. A name can't be in both `deps` and `test_deps`.
+
+## Workspace and tests
+
+```blood
+Workspace { members: ["app", "pkg/*"] }
+```
+
+`members` is required (`pkg/*` is one level, `pkg/**` all of them). A command covers every member unless you name what to check or test. Start with `blood new [PATH]` (`--lib`, `--workspace`), then `blood check && blood test && blood build app.main -o ./demo` (Clang 16+).
+
+Put tests in a sibling `foo_tests.blood` (`*_spec.blood`, `tests.blood` and inline `test` also work). Without `batches`, test files go in their own batch that builds skip. With it, say so yourself: `Batch { name: "tests", marks: [.Test, .Leaf], include: [...], exclude: [...] }`. The first batch that matches a file claims it.
+
+## `blood pkg`
+
+```sh
+blood pkg add csv                      # one of Blood's own packages
+blood pkg add github:owner/repo@v1.0.0 # a Git tag or 40-hex SHA
+blood pkg add ../local-lib             # a workspace member
+blood pkg remove NAME [--test] [--dry-run]
+blood pkg update [NAME] [--dry-run] [--offline]
+blood pkg lock [--offline]
+blood pkg fetch [--offline]
+blood pkg why NAME
+blood pkg info NAME
+```
+
+`add` also takes `--name`, `--test`, `--path`, `--hash`, `--caps`, `--allow-ffi`, `--allow-callback IDENT`, `--dry-run` and `--offline`; a Git URL takes one of `--tag`, `--branch` or `--rev`.
+
+**Publishing:** there's no central registry. Run `blood new mylib --lib`, push it to Git and tag it (`git tag v0.1.0 && git push --tags`). Others add `github:owner/mylib@v0.1.0`, with `--path` for a folder in a bigger repository.
+
+**`std-store`** is the precompiled standard library beside `blood`. `$BLOOD_STD_STORE` points to another one; `=0` turns it off.
+
+See also: `blood guide std`, `blood guide language`, `blood guide ui`. This list is [`pkg/README.md`](../../pkg/README.md):
+
+# Blood packages
+
+Blood's own packages. With a released compiler, `blood pkg add csv` fetches the matching version, and `blood map 'csv.*' --docs` then lists what it offers. Most have a README.
+
+> **Warning:** Blood's cryptography and TLS are early pre-alpha and unaudited: `std.crypto`, BLAKE3 in `std.hash`, `bls`, `kzg`, `merkle`, `secp256k1`, `tls`, and anything built on them, such as `jwt`. Don't use them in production.
+
+## Data formats
+
+- `arrow`: Apache Arrow arrays, record batches, compute kernels and IPC files
+- `cbor`: CBOR encoding and decoding
+- `config`: settings merged from `.env` and TOML, with secrets kept out of errors
+- `csv`: CSV and TSV reading and writing
+- `gguf`: GGUF model headers, metadata and tensor tables
+- `md`: Markdown and GFM to HTML or terminal text
+- `mermaid`: Mermaid diagrams, laid out and exported as SVG
+- `msgpack`: MessagePack encoding and decoding
+- `parquet`: reads Apache Parquet files
+- `pdf`: reads, splits and merges PDFs, and extracts raw text
+- `proto`, `proto.gen`: Protobuf encoding, decoding and code generation
+- `semver`: semantic versions and version requirements
+- `toml`: parses, edits and formats TOML, keeping comments
+- `xml`: scans XML 1.0 a chunk at a time
+- `yaml`: parses and writes YAML 1.2.2
+
+## Compression and archives
+
+- `brotli`: decodes Brotli
+- `lz4`: LZ4 blocks and frames
+- `snappy`: Snappy blocks and frames
+- `tar`: tar archives (USTAR, PAX and GNU)
+- `xz`: XZ and LZMA2
+- `zip`: ZIP archives
+
+Gzip, Deflate and Zstandard are in `std.compress`.
+
+## Databases
+
+- `bsqlite`, `bsqlite.cabi`: reads and writes SQLite 3 files, also from C and WebAssembly
+- `kv`: an embedded key-value store
+- `pg`: a PostgreSQL client
+- `redis`: a Redis client
+- `sql`, `sql.sqlite`, `sql.pg`: one interface for SQL databases, on `bsqlite` or `pg`
+
+## Networking
+
+- `grpc`: gRPC clients and servers
+- `http`: HTTP/1.1 and HTTP/2 clients and servers, routing, SSE and WebSockets
+- `http.h3`: HTTP/3 over `quic`
+- `http.tls`: HTTPS for `http` clients
+- `jsonrpc`: JSON-RPC 2.0 messages, clients and servers
+- `jwt`: signs and verifies JSON Web Tokens
+- `quic`: QUIC through ngtcp2 and OpenSSL
+- `tls`, `tls.io`: TLS 1.3 and certificate checks; only `tls.io` uses sockets
+
+## Text and search
+
+- `ansi`: finds terminal control sequences in text
+- `diff`: diffs, patches and three-way merges
+- `fuzzy`: scored fuzzy matching for pickers
+- `grammar`: constrains model output to a JSON Schema, regex or EBNF grammar
+- `regex`: regular expressions
+- `syntax`: a fast lexer for highlighting ten languages
+- `tree_sitter`: runs Tree-sitter grammars, with incremental edits
+
+## Collections and numbers
+
+- `bitmap`: dense and Roaring bitmaps
+- `blas`, `blas.cblas`: vector and matrix routines, in Blood or on Accelerate and OpenBLAS
+- `cache`: bounded caches with LRU or TinyLFU eviction and expiry
+- `decimal`: exact decimal arithmetic for money
+- `graph`: graphs, traversals and shortest paths
+- `kmeans`: k-means clustering
+- `math`: 2D and 3D vectors, matrices and quaternions
+- `math.tex`: parses and lays out LaTeX math
+- `pool`: bounded pools for connections and other resources
+- `ratelimit`: token-bucket rate limits
+- `rational`: exact fractions
+- `schedule`: retry and repeat schedules with jitter
+- `sketch`: Bloom and cuckoo filters, HyperLogLog, Count-Min and KLL
+- `trie`: radix tries and IP routing tables
+- `uint`: 128, 256 and 512-bit unsigned integers
+
+## Cryptography
+
+- `bls`: BLS12-381 signatures, through the native `blst` library
+- `kzg`: KZG polynomial commitments, through `blst`
+- `merkle`: Merkle trees and inclusion proofs
+- `secp256k1`: ECDSA verification and key recovery, through `libsecp256k1`
+
+## Interfaces
+
+- `ui`: native windows on macOS, Linux and Windows, plus iOS, Android and the web
+- `ui.app`: runs a desktop `ui` app
+- `ui.desktop`: file dialogs, links, dock badges and notifications on macOS; dialogs and links on Windows
+- `ui.terminal`: a terminal pane for `ui`
+- `ui.android`, `ui.web`: the Android and browser hosts
+- `tui`: full-screen and inline terminal apps
+- `terminal`: terminal screens, input decoding and drawing, under `tui`
+- `vt`: a terminal emulator without a window
+- `pty`: starts programs in a pseudo-terminal
+- `ui.inbox`, `ui.inbox.darwin`: bring background results to the UI thread
+- `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan`, `ui.tokens`: the parts `ui` and `tui` are built from
+
+## Graphics, audio and time
+
+- `audio`, `audio.sfx`: sound synthesis, scores and ready-made effects
+- `color`: color spaces, corrections and `.cube` LUTs
+- `ffv1`: reads and writes FFV1 lossless video frames
+- `flac`: reads and writes FLAC audio
+- `gpu`: building blocks for GPU hosts, with a simulator for tests
+- `image`, `image.cabi`: decodes, resizes and encodes images, also from C and WebAssembly
+- `materials`: twenty OpenPBR materials and procedural surfaces
+- `motion`: springs, easing curves and sequences
+- `noise`: seeded procedural noise
+- `shader`: WGSL fragment shaders that also run on the CPU
+- `svg`: parses SVG and draws it on the CPU
+- `time`: time zones
+- `timeline`: frame and shutter timing for video
+
+## Systems and testing
+
+- `abi`: C, Metal, WGSL and HLSL headers from Blood structs
+- `binfmt`: ELF, Mach-O, PE, archives and DWARF line tables
+- `blood_core`: shared types for assets, snapshots and caches
+- `git`: reads a local Git repository: index, objects, refs, history, diffs and status
+- `jni`: Java Native Interface bindings
+- `log`: where `std.Log` output goes: stderr, files or memory
+- `log.otlp`: sends `std.Log` output to an OpenTelemetry collector
+- `metrics`: Prometheus counters, gauges and histograms
+- `objc`: Objective-C interop
+- `otel`: OpenTelemetry tracing
+- `verify`: property tests, model checking and simulation
+- `walk`: walks directories, following `.gitignore`
+- `watch`, `watch.cabi`: watches a directory tree for changes, also from C

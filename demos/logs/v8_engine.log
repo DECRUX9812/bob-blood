@@ -1,0 +1,32 @@
+OK [68773.10ms] parts=6
+- block: F=878 WT=ok g=2 vol=0.0499 bbox=[-0.25,-0.2379,0]..[0.25,0.2379,0.4079]
+- heads: F=12 WT=ok pieces=2 vol=0.00884 bbox=[-0.26,-0.2778,0.2922]..[0.26,0.2778,0.4478]
+- covers: F=82 WT=ok pieces=2 vol=0.003805 bbox=[-0.25,-0.2691,0.3344]..[0.25,0.2691,0.4391]
+- intake: F=1750 WT=ok vol=0.00406 bbox=[-0.2,-0.1657,0.4612]..[0.28,0.1657,0.6]
+- pulley: F=386 WT=ok vol=0.0005774 bbox=[0.255,-0.08,-0.03]..[0.285,0.08,0.13]
+- pan: F=74 WT=ok vol=0.005586 bbox=[-0.24,-0.1125,-0.06]..[0.24,0.1125,0]
+render 640x480 spp=64 bounces=6 tris=6656 lights=2 threads=4 bvh=21.7ms trace=66623.5ms denoise=2006.3ms
+wrote demos/out/v8_engine.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/v8_engine.png reference/bob-src/examples/v8_engine.pipe"
+	User time (seconds): 51.74
+	System time (seconds): 0.56
+	Percent of CPU this job got: 76%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:08.78
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 30832
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 7089
+	Voluntary context switches: 4
+	Involuntary context switches: 37445
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 296
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

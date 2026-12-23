@@ -1,0 +1,422 @@
+// Port of Bob's path integrator. Each thread accumulates a bounded batch of
+// samples for one pixel. All BSDFs and area densities use solid-angle PDFs.
+inline float3 limit_energy(float3 v, float cap) {
+    float peak = max3(v);
+    return cap > 0.0f && peak > cap ? v * (cap / peak) : v;
+}
+
+// Directions that turn with the triangle whose sides are e1 and e2.
+inline float3x3 triangle_frame(float3 e1, float3 e2) {
+    float3 x = unit(e1), z = unit(cross(e1, e2));
+    return float3x3(x, cross(z, x), z);
+}
+
+// eval_material() at p on triangle tri. A part that bind() bent has it as it was before the bend, so
+// that patterns stay on it. The direction of brushed grooves does not turn back, unlike on the CPU.
+inline Mat material_at(const thread Scene &sc, const device RawMat &raw, float3 p, thread float3 &n,
+                       uint tri, float3 d, float fp) {
+    uint rest = as_type<uint>(raw.sssRadius.w);
+    if (rest == 0u) return eval_material(raw, p, n, d, fp, sc.info, sc.pixels);
+    const device float4 *v = sc.vertices + 3u * tri;
+    const device float4 *r = sc.edges + (3u * as_type<uint>(sc.attrs[tri].n1.w) + rest);
+    float3 e1 = v[1].xyz - v[0].xyz, e2 = v[2].xyz - v[0].xyz, q = p - v[0].xyz;
+    float3 a = r[0].xyz, r1 = r[1].xyz - a, r2 = r[2].xyz - a;
+    float3 z = cross(e1, e2);
+    float area = max(dot(z, z), 1e-30f);
+    float2 uv = float2(dot(cross(q, e2), z), dot(cross(e1, q), z)) / area;
+    float3x3 from = transpose(triangle_frame(e1, e2)), to = triangle_frame(r1, r2);
+    n = to * (from * n);
+    Mat m = eval_material(raw, a + r1*uv.x + r2*uv.y, n, to * (from * d), fp, sc.info, sc.pixels);
+    n = transpose(from) * (transpose(to) * n);
+    return m;
+}
+
+inline LightSample emissive_sample(const thread Scene &sc, float3 p, thread Rng &rng) {
+    float total = sc.cfg->params.w;
+    float x = rng.f() * total;
+    uint lo = 0, hi = sc.cfg->counts.z - 1;
+    while (lo < hi) {
+        uint mid = lo + ((hi - lo) >> 1);
+        if (sc.emitters[mid].cdf < x) lo = mid + 1;
+        else hi = mid;
+    }
+    Emitter e = sc.emitters[lo];
+    const device float4 *v = sc.vertices + e.tri * 3u;
+    float u = sqrt(rng.f());
+    float r = rng.f();
+    float3 q = mix(v[0].xyz, mix(v[1].xyz, v[2].xyz, r), u);
+    float3 dv = q - p;
+    float dsq = dot(dv,dv);
+    if (dsq < 1e-12f) return {};
+    float dist = sqrt(dsq);
+    float3 wi = dv / dist;
+    float3 ng = geometric_normal(sc, e.tri);
+    float co = -dot(ng,wi);
+    if (co <= 1e-6f) return {};
+    float pdf = e.lum * dsq / (total * co);
+    const device RawMat &raw = sc.materials[as_type<uint>(sc.attrs[e.tri].n0.w)];
+    float3 le = raw.emission.xyz;
+    if (raw.pattern.x != 0.0f || raw.images.x > 0) {
+        float3 n = ng;
+        le = material_at(sc, raw, q, n, e.tri, ng, 0.0f).emit;
+    }
+    return {wi, dist * (1.0f - 1e-5f), le / pdf, pdf};
+}
+
+inline float3 direct_sample(const thread Scene &sc, const thread Mat &m, float3 p, float3 po,
+                            float3 n, float3 ng, float3 wo, float3 probs,
+                            thread Rng &rng, uint index) {
+    LightSample ls;
+    if (index < sc.cfg->counts.y) {
+        ls = sample_light(sc.lights[index], p, rng);
+    } else if (index == sc.cfg->counts.y && sc.cfg->world.image.x != 0u) {
+        float3 wi = sample_env(sc.cfg->world, rng, sc.pixels);
+        float pdf = env_pdf(sc.cfg->world, wi, sc.pixels);
+        if (pdf <= 0.0f) return 0.0f;
+        ls = {wi, 1e30f, environment(sc.cfg->world, wi, sc.pixels) / pdf, pdf};
+    } else {
+        ls = emissive_sample(sc,p,rng);
+    }
+    if (ls.dist <= 0.0f || dot(ls.wi,ng) <= 0.0f) return 0.0f;
+    float3 f = eval_opaque(m, n, wo, ls.wi);
+    if (max3(f) <= 0.0f) return 0.0f;
+    float3 tr = visibility(sc, po, ls.wi, ls.dist);
+    if (max3(tr) <= 0.0f) return 0.0f;
+    float weight = ls.pdf > 0.0f ? power_heuristic(ls.pdf, pdf_opaque(m,n,wo,ls.wi,probs)) : 1.0f;
+    return f * ls.radiance * tr * weight;
+}
+
+inline float3 sample_diffuse(float3 n, thread Rng &rng) {
+    float2 r = rng.pair();
+    return cosine_sample(n,r.x,r.y);
+}
+
+// Random-walk subsurface scattering, with a different mean free path per channel.
+inline bool scatter(const thread Scene &sc, const device RawMat &raw, thread Mat &m,
+                    thread Hit &s, thread float3 &n, thread float3 &wo,
+                    thread float3 &beta, thread Rng &rng) {
+    float weight = saturate(raw.fx.w) * (1.0f - m.metallic);
+    if (rng.f() >= 0.5f * weight) {
+        m.base *= 1.0f - weight;
+        beta /= 1.0f - 0.5f * weight;
+        return true;
+    }
+    float3 alb = saturate(max3(raw.sssColor.xyz) > 0.0f ? raw.sssColor.xyz : m.base);
+    float3 a = min(alb, 0.999f);
+    float3 extinction = 1.0f / max(raw.sssRadius.xyz, 1e-7f);
+    float3 sigma = extinction * (1.0f - exp(a * (-5.09406f + a * (2.61188f - a * 4.31805f))));
+    // Match walk() in render.rt: refract the incoming diffuse sample into the critical cone.
+    float3 w = (1.0f - fresnel_dielectric(dot(n,wo),m.ior)) / (0.8f + 0.2f * alb);
+    float2 r = rng.pair();
+    float3 d = cosine_sample(-s.ng, r.x, r.y / (m.ior * m.ior));
+    float3 o = s.p - s.ng*epsilon_at(s.p);
+    for (uint i = 0; i < 256; ++i) {
+        uint k = min(uint(rng.f()*3.0f),2u);
+        float dist = -log(1.0f - rng.f()) / extinction[k];
+        Hit exit;
+        bool hit = surface(sc, o, d, dist, exit);
+        float3 tr = exp(-extinction * (hit ? exit.t : dist));
+        if (hit) {
+            beta *= w * tr * (6.0f / max(tr.x + tr.y + tr.z,1e-30f));
+            s = exit;
+            s.ng = -s.ng;
+            s.n = n = wo = -s.n;
+            m.lam = true;
+            m.base = 1.0f;
+            m.metallic = m.clearcoat = 0.0f;
+            m.rough = m.asp = 1.0f;
+            return true;
+        }
+        float3 pd = extinction * tr;
+        w *= sigma * tr * (3.0f / max(pd.x + pd.y + pd.z,1e-30f));
+        o += d * dist;
+        float z = 1.0f - 2.0f * rng.f();
+        float r = sqrt(max(1.0f-z*z, 0.0f));
+        float angle = 2.0f * PI * rng.f();
+        d = float3(r*cos(angle), r*sin(angle), z);
+    }
+    return false;
+}
+
+struct Branch {
+    float3 origin, direction, weight, extinction;
+    uint bounce;
+};
+
+// Keep the path loop out of the sample loop. With both inlined on an M5 Max,
+// accumulated guide normals varied between repeated runs of the same scene.
+// The repeatability test covers the final filtered image.
+__attribute__((noinline)) float4 trace_path(const thread Scene &sc, float3 o, float3 d,
+                         thread Rng &rng, thread float3 &albedo, thread float3 &normal) {
+    constant Config &cfg = *sc.cfg;
+    float3 L = 0.0f, beta = 1.0f, tint = 1.0f, extinction = 0.0f;
+    float pdf = 0.0f, blur = 0.0f, travel = 0.0f;
+    bool guide = true, opaque = false;
+    uint bounce = 0, queued = 0, splits = 0;
+    Branch pending[3];
+    uint nSamples = cfg.counts.y + uint(cfg.world.image.x > 0) + uint(cfg.counts.z > 0);
+    for (;;) {
+        float seg = 0.0f;
+        uint passes = 0;
+        for (;;) {
+            Hit s;
+            bool found = surface(sc, o, d, 1e30f, s, seg + 1e-7f);
+            float dist = found ? s.t - seg : 1e30f;
+            float3 start = o + d * seg;
+            if (any(extinction != 0.0f)) beta *= exp(-extinction * dist);
+            if (cfg.world.bottom.w > 0.0f) {
+                fog(cfg.world, start, d, dist, L, beta);
+                if (max3(beta) <= 0.0f) break;
+            }
+            if (found && cfg.world.hdri.w > 0.0f && s.mat == cfg.counts.x) {
+                // The default ground runs out into the colour of the studio's backdrop.
+                float2 p = (o + d * s.t).xy - cfg.world.hdri.yz;
+                float r = length(p) / cfg.world.hdri.w;
+                float k = smoothstep(0.5f, 3.25f, r);
+                float3 glow = all(cfg.world.room.xyz == 0.0f)
+                    ? mix(float3(0.55f), cfg.world.horizon.xyz, smoothstep(2.5f, 12.0f, r))
+                    : sky(cfg.world, unit(float3(p, 0.0f)));
+                // The part sees less of the backdrop than the camera does.
+                L += beta * glow * ((blur > 0.0f ? 0.5f*k : k) * cfg.world.top.w);
+                beta *= 1.0f - k;
+            }
+            float cap = bounce >= 2 ? cfg.params.y : 0.0f;
+            bool counted = opaque && pdf == 0.0f;
+            if (!counted) {
+                for (uint i = 0; i < cfg.counts.y; ++i) {
+                    const device Light &lt = sc.lights[i];
+                    if (bounce == 0 && lt.le.w == 0.0f) continue;
+                    float shape;
+                    float lpdf = hit_light(lt,start,d,dist,seg,shape);
+                    if (lpdf > 0.0f) {
+                        float w = pdf > 0.0f ? power_heuristic(pdf,lpdf) : 1.0f;
+                        L += limit_energy(beta * lt.le.xyz * (shape * w), cap);
+                    }
+                }
+            }
+            if (!found) {
+                // Cutouts keep bounce at zero. Reflected and refracted sky still lights the object.
+                if (bounce == 0 && cfg.options.w != 0u) return float4(0.0f);
+                float3 skyColor = environment(cfg.world, d, sc.pixels);
+                if (cfg.world.image.x == 0u && cfg.world.hdri.w > 0.0f && blur > 0.0f) skyColor *= 0.5f;
+                if (cfg.world.image.x == 0u || !counted) {
+                    float w = cfg.world.image.x > 0u && pdf > 0.0f
+                        ? power_heuristic(pdf, env_pdf(cfg.world,d,sc.pixels)) : 1.0f;
+                    L += limit_energy(beta * skyColor * w, cap);
+                }
+                if (guide) {
+                    albedo = tint * skyColor;
+                    normal = -d;
+                }
+                break;
+            }
+
+            travel += dist;
+            const device RawMat &raw = sc.materials[s.mat];
+            float3 n = s.n;
+            float fp = travel * cfg.params.z * (1.0f + 300.0f * blur);
+            Mat m = material_at(sc, raw, s.p, n, s.tri, d, fp);
+            if (blur > 0.0f && m.transmission <= 0.0f) {
+                m.rough = max(m.rough,blur);
+                m.cc_a = max(m.cc_a,blur*blur);
+            }
+            if (dot(n,s.ng) < 0.0f) n = s.n;
+            float eps = epsilon_at(s.p);
+            if (m.alpha < 1.0f && (m.alpha <= 0.0f || rng.f() >= m.alpha)) {
+                if (++passes > 64) break;
+                // Advance the same ray past the cutout. Restarting at the rounded
+                // hit point can count a large triangle twice and inflate coverage.
+                seg = max(s.t + eps, as_type<float>(as_type<uint>(s.t) + 1u));
+                continue;
+            }
+            if (raw.fx.z > 0.0f && bounce < 2) {
+                float r = clamp(raw.tex.w * 0.5f, 0.005f, 0.2f);
+                Hit occlusion;
+                if (surface(sc,s.p + s.ng * eps,sample_diffuse(n,rng),r,occlusion)) {
+                    float k = saturate(raw.fx.z * 2.0f * (1.0f - occlusion.t/r));
+                    m.base *= mix(float3(1),float3(0.3f,0.26f,0.2f),k);
+                    m.rough = mix(m.rough,1.0f,k);
+                }
+            }
+            bool mirror = m.rough < 0.15f && (m.transmission > 0.5f || m.metallic > 0.5f || max3(m.base) < 0.03f);
+            if (guide && (!mirror || bounce >= 3)) {
+                albedo = tint*m.base;
+                normal = n;
+                guide = false;
+            }
+            if (max3(m.emit) > 0.0f && s.front && !counted) {
+                float w = 1.0f;
+                if (pdf > 0.0f && cfg.params.w > 0.0f) {
+                    float dt = s.t;
+                    float lpdf = lum(raw.emission.xyz)*dt*dt / (cfg.params.w*max(-dot(s.ng,d),1e-9f));
+                    w = power_heuristic(pdf,lpdf);
+                }
+                L += limit_energy(beta*m.emit*w,cap);
+            }
+            if (bounce >= cfg.frame.w) break;
+            passes = 0;
+            seg = 0.0f;
+            float3 wo = -d;
+            if (m.transmission > 0.0f && rng.f() < m.transmission * (1.0f - m.metallic)) {
+                // Follow the bumped normal for both smooth and rough dielectrics.
+                bool smooth = m.rough <= 0.03f;
+                float a = m.rough*m.rough;
+                float eta = s.front ? m.ior : 1.0f/m.ior;
+                float k = 1.0f/eta;
+                float3 h = smooth ? n : dielectric_normal(n,wo,a,rng);
+                float3 reflected, transmitted;
+                bool refl = false;
+                for (uint tries = 0; tries < 8; ++tries) {
+                    float ci = dot(wo,h);
+                    float fr = fresnel_dielectric(max(ci,0.0f),eta);
+                    float c2 = 1.0f - k*k*(1.0f-ci*ci);
+                    reflected = unit(h*(2.0f*ci)-wo);
+                    transmitted = unit(d*k+h*(k*ci-sqrt(max(0.0f,c2))));
+                    // Trace both directions for the first three sharp interactions.
+                    if (!opaque && smooth && splits < 3u && fr > 0.0f && fr < 1.0f &&
+                        c2 >= 0.0f && dot(reflected,s.ng) > 0.0f && dot(transmitted,s.ng) < 0.0f) {
+                        pending[queued++] = {s.p+reflected*eps, reflected, beta*fr, extinction, bounce+1};
+                        ++splits;
+                        beta *= (1.0f-fr);
+                        break;
+                    }
+                    refl = c2 < 0.0f || rng.f() < fr;
+                    float3 wi = refl ? reflected : transmitted;
+                    // Resample a masked direction or one on the wrong side, as in render.rt.
+                    if (refl == (dot(wi,s.ng) > 0.0f) &&
+                        (smooth || rng.f() < smith_g1(abs(dot(wi,n)),a))) break;
+                    if (!smooth) h = dielectric_normal(n,wo,a,rng);
+                }
+                if (refl) {
+                    if (dot(reflected,s.ng) <= 0.0f) break;
+                    d = reflected;
+                } else {
+                    if (dot(transmitted,s.ng) >= 0.0f) break;
+                    // Radiance scales by (n_i / n_t)^2 on transmission, including split paths.
+                    beta *= k*k;
+                    extinction = 0.0f;
+                    if (s.front) {
+                        if (raw.finish.w > 0.0f) extinction = -log(max(raw.color.xyz,1e-4f)) / raw.finish.w;
+                        else beta *= m.base;
+                        tint *= m.base;
+                    }
+                    d = transmitted;
+                }
+                o = s.p + d*eps;
+                pdf = 0.0f;
+                ++bounce;
+                continue;
+            }
+
+            if (guide) tint *= mix(float3(m.f0), m.base, m.metallic);
+            if (raw.fx.w > 0.0f && s.front && max3(raw.sssRadius.xyz) > travel * cfg.params.z * 4.0f && !scatter(sc,raw,m,s,n,wo,beta,rng)) break;
+            float3 probs = lobe_probs(m,dot(n,wo));
+            float3 po = s.p + s.ng * epsilon_at(s.p);
+            for (uint j = 0; j < nSamples; ++j) {
+                float3 dl = direct_sample(sc,m,s.p,po,n,s.ng,wo,probs,rng,j);
+                L += limit_energy(beta*dl,bounce >= 1 ? cfg.params.y : 0.0f);
+            }
+
+            float r = rng.f();
+            float2 u = rng.pair();
+            float3 wi;
+            if (r < probs.x) {
+                blur = 0.6f;
+                wi = cosine_sample(n,u.x,u.y);
+            } else {
+                wi = sample_specular(m,n,wo,r>=probs.x+probs.y,u.x,u.y);
+            }
+            if (dot(wi,s.ng) <= 0.0f) break;
+            pdf = pdf_opaque(m,n,wo,wi,probs);
+            if (pdf <= 1e-12f) break;
+            beta *= eval_opaque(m,n,wo,wi) / pdf;
+            opaque = true;
+            o = po;
+            d = wi;
+            if (++bounce > 3) {
+                float q = clamp(max3(beta),0.05f,0.95f);
+                if (rng.f() > q) break;
+                beta /= q;
+            }
+            beta = limit_energy(beta,20.0f);
+        }
+        if (!queued) break;
+        Branch branch = pending[--queued];
+        o = branch.origin;
+        d = branch.direction;
+        beta = branch.weight;
+        extinction = branch.extinction;
+        bounce = branch.bounce;
+        pdf = blur = 0.0f;
+        opaque = guide = false;
+    }
+    return float4(L, 1.0f);
+}
+
+kernel void trace_pixels(constant Config &cfg [[buffer(0)]],
+                         const device float4 *vertices [[buffer(1)]],
+                         const device Attr *attrs [[buffer(2)]],
+                         const device float4 *edges [[buffer(3)]],
+                         const device RawMat *materials [[buffer(4)]],
+                         const device Light *lights [[buffer(5)]],
+                         const device Emitter *emitters [[buffer(6)]],
+                         const device ImageInfo *info [[buffer(7)]],
+                         const device float4 *pixels [[buffer(8)]],
+                         primitive_acceleration_structure geometry [[buffer(9)]],
+                         device Output *outputs [[buffer(10)]],
+                         constant uint4 &job [[buffer(11)]],
+                         device uint *hitCounts [[buffer(12)]],
+                         uint2 tid [[thread_position_in_grid]]) {
+    uint2 xy = tid + job.zw;
+    if (any(xy >= cfg.frame.xy)) return;
+    uint id = xy.y * cfg.frame.x + xy.x;
+    Scene sc = {&cfg,vertices,attrs,edges,materials,lights,emitters,info,pixels,geometry};
+    Output sum = {};
+    if (job.x != 0u) sum = outputs[id];
+    uint hits = job.x;
+    if (cfg.options.w != 0u && job.x != 0u) hits = hitCounts[id];
+    Rng rng;
+    rng.init(cfg.options.xy,id,job.x,as_type<uint2>(float2(sum.albedo.w,sum.normal.w)));
+    float aspect = float(cfg.frame.x)/float(cfg.frame.y);
+    for (uint s = job.x; s < job.x + job.y; ++s) {
+        rng.start(s);
+        float2 uv = (float2(xy)+rng.pair()) / float2(cfg.frame.xy) * 2.0f - 1.0f;
+        float3 delta = cfg.right.xyz * (uv.x*aspect) - cfg.up.xyz * uv.y;
+        float3 o = cfg.pos.xyz;
+        float3 d = cfg.forward.xyz;
+        if (cfg.forward.w > 0.0f) {
+            o += delta * cfg.forward.w;
+        } else {
+            d = unit(d + delta * cfg.pos.w);
+            if (cfg.right.w > 0.0f) {
+                float3 focus = o + d * (cfg.up.w / dot(d,cfg.forward.xyz));
+                float radius = cfg.right.w * 0.5f * sqrt(rng.f());
+                float angle = 2.0f * PI * rng.f();
+                o += radius * (cfg.right.xyz*cos(angle) + cfg.up.xyz*sin(angle));
+                d = unit(focus - o);
+            }
+        }
+        float3 albedo = 0.0f, normal = 0.0f;
+        float4 sample = trace_path(sc,o,d,rng,albedo,normal);
+        if (sample.w == 0.0f) continue;
+        ++hits;
+        float3 c = sample.xyz;
+        if (!all(isfinite(c))) c = 0.0f;
+        if (!all(isfinite(albedo))) albedo = 0.0f;
+        if (!all(isfinite(normal))) normal = 0.0f;
+        sum.color.xyz += c;
+        sum.squares.xyz += float3(dot(c,c), dot(albedo,albedo), dot(normal,normal));
+        sum.albedo.xyz += albedo;
+        sum.normal.xyz += normal;
+    }
+    if (job.x + job.y == cfg.frame.z) {
+        // Average over hits only for straight (unassociated) alpha.
+        sum.albedo.w = 1.0f / float(max(hits, 1u));
+        sum.normal.w = float(hits);
+    } else {
+        if (cfg.options.w != 0u) hitCounts[id] = hits;
+        sum.albedo.w = as_type<float>(uint(rng.state));
+        sum.normal.w = as_type<float>(uint(rng.state >> 32));
+    }
+    outputs[id] = sum;
+}

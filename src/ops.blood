@@ -1,0 +1,3025 @@
+namespace bob.ops
+
+// Modeling operators: bevel, shell, subdivision, patterns and placement.
+
+const PI: f64 = 3.141592653589793
+const UMAX: u64 = 18446744073709551615
+const U32MAX: u32 = 4294967295
+
+fn fmin(a: f64, b: f64) -> f64 { if b < a { b } else { a } }
+fn fmax(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+fn clamp(x: f64, lo: f64, hi: f64) -> f64 { if x < lo { lo } else if x > hi { hi } else { x } }
+fn deg(a: f64) -> f64 { a * PI / 180.0 }
+fn pkey(a: u32, b: u32) -> u64 { a.to_u64() * 4294967296 + b.to_u64() }
+fn flip(a: u64) -> u64 { if a % 2 == 0 { a + 1 } else { a - 1 } }
+fn pair_next(a: u64) -> u64 { if a % 2 == 0 { a + 2 } else { a + 1 } }
+
+fn filled_bool(n: u64, v: bool) -> Vec<bool> {
+    let o = Vec.new<bool>()
+    for i in 0..n { o.push(v) }
+    o
+}
+
+fn filled_u64(n: u64, v: u64) -> Vec<u64> {
+    let o = Vec.new<u64>()
+    for i in 0..n { o.push(v) }
+    o
+}
+
+fn filled_u8(n: u64, v: u8) -> Vec<u8> {
+    let o = Vec.new<u8>()
+    for i in 0..n { o.push(v) }
+    o
+}
+
+fn filled_i32(n: u64, v: i32) -> Vec<i32> {
+    let o = Vec.new<i32>()
+    for i in 0..n { o.push(v) }
+    o
+}
+
+fn filled_v3(n: u64, v: bob.math.V3) -> Vec<bob.math.V3> {
+    let o = Vec.new<bob.math.V3>()
+    for i in 0..n { o.push(v) }
+    o
+}
+
+fn filled_u32(n: u64, v: u32) -> Vec<u32> {
+    let o = Vec.new<u32>()
+    for i in 0..n { o.push(v) }
+    o
+}
+
+fn zeros(n: u64) -> Vec<bob.math.V3> { filled_v3(n, bob.math.V3.zero()) }
+
+fn lists(n: u64) -> Vec<Vec<u32>> {
+    let o = Vec.new<Vec<u32>>()
+    for i in 0..n { o.push(Vec.new<u32>()) }
+    o
+}
+
+fn iota32(n: u32) -> Vec<u32> {
+    let o = Vec.new<u32>()
+    for i in 0..n { o.push(i) }
+    o
+}
+
+fn sort_order(keys: Vec<u64>) -> Vec<u64> {
+    let n = keys.len()
+    let ord = Vec.new<u64>()
+    for i in 0..n { ord.push(i) }
+    if n < 2 { return ord }
+    let tmp = filled_u64(n, 0)
+    let w: u64 = 1
+    while w < n {
+        let lo: u64 = 0
+        while lo < n {
+            let mid = if lo + w < n { lo + w } else { n }
+            let hi = if lo + 2 * w < n { lo + 2 * w } else { n }
+            let i = lo
+            let j = mid
+            let k = lo
+            while i < mid && j < hi {
+                if keys[ord[i]] <= keys[ord[j]] {
+                    tmp[k] = ord[i]
+                    i += 1
+                } else {
+                    tmp[k] = ord[j]
+                    j += 1
+                }
+                k += 1
+            }
+            while i < mid { tmp[k] = ord[i]; i += 1; k += 1 }
+            while j < hi { tmp[k] = ord[j]; j += 1; k += 1 }
+            lo += 2 * w
+        }
+        for t in 0..n { ord[t] = tmp[t] }
+        w *= 2
+    }
+    ord
+}
+
+fn sort_x(ps: Vec<bob.math.V3>) -> Vec<u64> {
+    let n = ps.len()
+    let ord = Vec.new<u64>()
+    for i in 0..n { ord.push(i) }
+    if n < 2 { return ord }
+    let tmp = filled_u64(n, 0)
+    let w: u64 = 1
+    while w < n {
+        let lo: u64 = 0
+        while lo < n {
+            let mid = if lo + w < n { lo + w } else { n }
+            let hi = if lo + 2 * w < n { lo + 2 * w } else { n }
+            let i = lo
+            let j = mid
+            let k = lo
+            while i < mid && j < hi {
+                if ps[ord[i]].x <= ps[ord[j]].x {
+                    tmp[k] = ord[i]
+                    i += 1
+                } else {
+                    tmp[k] = ord[j]
+                    j += 1
+                }
+                k += 1
+            }
+            while i < mid { tmp[k] = ord[i]; i += 1; k += 1 }
+            while j < hi { tmp[k] = ord[j]; j += 1; k += 1 }
+            lo += 2 * w
+        }
+        for t in 0..n { ord[t] = tmp[t] }
+        w *= 2
+    }
+    ord
+}
+
+/// Whether a and b are at most s apart.
+fn near(a: bob.math.V3, b: bob.math.V3, s: f64) -> bool {
+    let d = a.sub(b)
+    d.dot(d) <= s * s
+}
+
+
+fn rim4(e: [bob.inset.Rim], h: u64) -> (u64, u64, u64, u64) {
+    let r = e[h]
+    (r.start, r.next, r.side, r.twin)
+}
+
+fn same_closed(a: Option<(u64, i64)>, b: Option<(u64, i64)>) -> bool {
+    if a is .Some(x) {
+        if b is .Some(y) { return x.0 == y.0 && x.1 == y.1 }
+        return false
+    }
+    b.is_none()
+}
+
+@derive(Copy)
+pub struct EdgeInfo {
+    pub a: u32,
+    pub b: u32,
+    pub n1: bob.math.V3,
+    pub n2: bob.math.V3,
+    /// The face with normal n1 runs from a to b (rather than b to a).
+    pub fwd: bool,
+}
+
+/// Whether face `f` visits `a` immediately followed by `b`.
+fn runs(f: [u32], a: u32, b: u32) -> bool {
+    let k = f.len()
+    let i: u64 = 0
+    while i < k {
+        if f[i] == a && f[(i + 1) % k] == b { return true }
+        i += 1
+    }
+    false
+}
+
+/// Every manifold edge with its two face normals.
+pub fn edges(m: bob.mesh.Mesh) -> Vec<EdgeInfo> {
+    let list = Vec.new<(u32, u32, u64)>()
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let k = f.len()
+        let i: u64 = 0
+        while i < k {
+            let a = f[i]
+            let b = f[(i + 1) % k]
+            if a < b { list.push((a, b, fi)) } else { list.push((b, a, fi)) }
+            i += 1
+        }
+        fi += 1
+    }
+    let ks = Vec.new<u64>()
+    for x in list { ks.push(pkey(x.0, x.1)) }
+    let ord = sort_order(ks)
+    let sorted = Vec.new<(u32, u32, u64)>()
+    for i in ord { sorted.push(list[i]) }
+    let normals = Vec.new<bob.math.V3>()
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        normals.push(m.face_normal(m.faces[fi]))
+        fi += 1
+    }
+    let out = Vec.new<EdgeInfo>()
+    let i: u64 = 0
+    while i + 1 < sorted.len() {
+        if sorted[i].0 == sorted[i + 1].0 && sorted[i].1 == sorted[i + 1].1 {
+            out.push(EdgeInfo {
+                a: sorted[i].0,
+                b: sorted[i].1,
+                n1: normals[sorted[i].2],
+                n2: normals[sorted[i + 1].2],
+                fwd: runs(m.faces[sorted[i].2], sorted[i].0, sorted[i].1),
+            })
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+pub fn is_sharp(e: EdgeInfo, angle_deg: f64) -> bool {
+    e.n1.dot(e.n2) < std.f64.cos(deg(angle_deg)) - 1e-9
+}
+
+/// Selects edges by a semantic name.
+pub fn select_edges(m: bob.mesh.Mesh, sel: str) -> Vec<(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)> {
+    let (lo, hi) = m.bbox()
+    let tol = 1e-5 * hi.sub(lo).len()
+    let out = Vec.new<(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)>()
+    let way = bob.text.which(sel, "vertical horizontal top_rim top bottom_rim bottom outer_rim rims rim sharp all convex concave")
+    let all_es = edges(m)
+    for e in all_es {
+        if !is_sharp(e, 30.0) { continue }
+        let pa = m.verts[e.a.to_u64()]
+        let pb = m.verts[e.b.to_u64()]
+        let d = pb.sub(pa).norm()
+        let vertical = std.f64.abs(d.z) >= 0.7 - 1e-9
+        let horizontal = std.f64.abs(d.z) <= 0.2
+        let horiz = std.f64.abs(d.z) < 1e-3
+        let top = std.f64.abs(pa.z - hi.z) < tol && std.f64.abs(pb.z - hi.z) < tol
+        let bottom = std.f64.abs(pa.z - lo.z) < tol && std.f64.abs(pb.z - lo.z) < tol
+        let rim = horiz && (std.f64.abs(e.n1.z) > 0.99 || std.f64.abs(e.n2.z) > 0.99)
+        let convex = edge_convex(e, pa, pb)
+        let pick = if way == 0 {
+            vertical && convex
+        } else if way == 1 {
+            horizontal && convex
+        } else if way == 2 || way == 3 {
+            top && convex
+        } else if way == 4 || way == 5 {
+            bottom && convex
+        } else if way == 6 || way == 7 {
+            (top || bottom) && convex
+        } else if way == 8 {
+            rim && convex
+        } else if way == 9 || way == 10 {
+            true
+        } else if way == 11 {
+            convex
+        } else if way == 12 {
+            !convex
+        } else {
+            false
+        }
+        if pick {
+            out.push((pa, pb, e.n1, e.n2))
+        }
+    }
+    out
+}
+
+fn edge_convex(e: EdgeInfo, pa: bob.math.V3, pb: bob.math.V3) -> bool {
+    let d = if e.fwd { pb.sub(pa) } else { pa.sub(pb) }
+    let c = e.n1.cross(e.n2)
+    c.len() > 1e-6 && c.dot(d) > 0.0
+}
+
+/// Joins collinear edges that share normals into longer runs.
+fn chain(es_in: Vec<(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)>, tol: f64) -> Vec<(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)> {
+    let es = es_in.clone()
+    let changed = true
+    while changed {
+        changed = false
+        let i: u64 = 0
+        while i < es.len() {
+            let j = i + 1
+            while j < es.len() {
+                let (a1, b1, n11, n12) = es[i]
+                let (a2, b2, n21, n22) = es[j]
+                let joined = false
+                let p = a1
+                let q = a1
+                if near(b1, a2, tol) {
+                    joined = true
+                    p = a1
+                    q = b2
+                } else if near(b1, b2, tol) {
+                    joined = true
+                    p = a1
+                    q = a2
+                } else if near(a1, a2, tol) {
+                    joined = true
+                    p = b1
+                    q = b2
+                } else if near(a1, b2, tol) {
+                    joined = true
+                    p = b1
+                    q = a2
+                }
+                if joined {
+                    let same_n = (near(n11, n21, 1e-6) && near(n12, n22, 1e-6)) || (near(n11, n22, 1e-6) && near(n12, n21, 1e-6))
+                    let dir1 = b1.sub(a1).norm()
+                    let dir2 = b2.sub(a2).norm()
+                    if same_n && dir1.cross(dir2).len() < 1e-6 {
+                        es[i] = (p, q, n11, n12)
+                        let r = j
+                        while r + 1 < es.len() {
+                            es[r] = es[r + 1]
+                            r += 1
+                        }
+                        es.truncate(es.len() - 1)
+                        changed = true
+                        continue
+                    }
+                }
+                j += 1
+            }
+            i += 1
+        }
+    }
+    es
+}
+
+fn upright(n: bob.math.V3, ax: bob.math.V3) -> bool {
+    let c = std.f64.abs(n.dot(ax))
+    c * (1.0 - c) < 1e-6
+}
+
+fn reach(ps: [bob.math.V3], ax: bob.math.V3) -> (f64, f64) {
+    let lo = 1e300
+    let hi = -1e300
+    for p in ps {
+        lo = fmin(lo, p.dot(ax))
+        hi = fmax(hi, p.dot(ax))
+    }
+    (lo, hi)
+}
+
+fn level_rims(m: bob.mesh.Mesh, es: [(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)], ax: bob.math.V3, tol: f64) -> str {
+    let at = Vec.new<bob.math.V3>()
+    for e in es {
+        if std.f64.abs(e.0.sub(e.1).dot(ax)) > tol || !upright(e.2, ax) || !upright(e.3, ax) {
+            return ""
+        }
+        at.push(e.0)
+    }
+    let (lo, hi) = reach(at, ax)
+    let (a, b) = reach(m.verts, ax)
+    if hi > lo + tol { "rims" } else if hi > (a + b) * 0.5 { "top" } else { "bottom" }
+}
+
+/// Rounds (segs > 1) or chamfers (segs == 1) the selected convex edges by
+/// subtracting a profile prism along each edge.
+pub fn bevel(m: bob.mesh.Mesh, sel_in: str, w: f64, segs_in: u64) -> bob.mesh.Mesh {
+    if w == 0.0 { return m.clone() }
+    let (lo, hi) = m.bbox()
+    let tol = 1e-5 * hi.sub(lo).len()
+    let segs = if segs_in < 1 { 1u64 } else { segs_in }
+    let es0 = select_edges(m, sel_in)
+    let foot: Option<(Vec<(f64, f64)>, bob.mesh.Mesh, f64, f64)> = .None
+    if !es0.is_empty() { foot = z_foot(m) }
+    if sel_in == "sharp" && !es0.is_empty() {
+        let r: Option<bob.mesh.Mesh> = .None
+        match foot.clone() {
+            .Some(f) => {
+                let (pts, _, z0, z1) = f
+                let allz = true
+                for e in es0 { if e.0.z != e.1.z { allz = false } }
+                if m.verts.len() == pts.len() * 2 && m.faces.len() == pts.len() + 2 && allz && !is_convex_solid(m) {
+                    match sharp_rim_width(m, pts, z0, z1, w) {
+                        .Some(d) => { r = rim_rings(pts, z0, z1, d, segs, true, true, Vec.new<(f64, f64)>()) }
+                        .None => {}
+                    }
+                }
+            }
+            .None => {}
+        }
+        if r.is_none() {
+            r = bevel_split(m, w, segs, tol * 1e-4)
+        }
+        match r {
+            .Some(o) => {
+                let oo = o
+                oo.look_of(m)
+                return oo
+            }
+            .None => {}
+        }
+    }
+    let es = chain(es0, tol)
+    let sharp = chain(select_edges(m, "sharp"), tol)
+    let convex = !es.is_empty() && is_convex_solid(m)
+    let sel = sel_in.clone()
+    let ax = bob.math.V3 { x: 0.0, y: 0.0, z: 1.0 }
+    if convex && (sel == "all" || sel == "convex") {
+        let ai: u64 = 0
+        while ai < 3 {
+            let a = if ai == 0 { ax } else if ai == 1 { es[0].2 } else { es[0].3 }
+            let s = level_rims(m, es, a, tol)
+            if s.len() > 0 {
+                sel = s
+                ax = a
+                break
+            }
+            ai += 1
+        }
+    }
+    let flat_prism = true
+    for e in sharp {
+        if !upright(e.2, ax) || !upright(e.3, ax) { flat_prism = false }
+    }
+    let b0 = if sel.len() > 0 { sel.byte(0) } else { 0u8 }
+    let prism = (b0 == 118u8 || b0 == 104u8 || b0 == 116u8 || b0 == 98u8 || b0 == 111u8 || b0 == 114u8) && flat_prism
+    let top = false
+    let bot = false
+    if sel == "top_rim" || sel == "top" {
+        top = true
+        bot = false
+    } else if sel == "bottom_rim" || sel == "bottom" {
+        top = false
+        bot = true
+    } else if sel == "outer_rim" || sel == "rims" || sel == "rim" || sel == "all" {
+        top = true
+        bot = true
+    } else if sel == "horizontal" {
+        top = prism
+        bot = prism
+    }
+    let rim = prism && sel != "all" && (top || bot)
+    let pad = fmax(tol, 1e-5)
+    let plane_tol = if convex { tol } else { pad }
+    let ws = Vec.new<(f64, f64)>()
+    let (z0, z1) = reach(m.verts, ax)
+    for e in es {
+        let (pa, pb, n1, n2) = e
+        let w1 = if rim { fmin(w, (z1 - z0) * if top && bot { 0.45 } else { 0.9 }) } else { w }
+        let w2 = w1
+        let shrink = 0.0
+        for q in sharp {
+            let (qa, qb, _, _) = q
+            let shared: u64 = 0
+            if near(qa, pa, tol) { shared += 1 }
+            if near(qa, pb, tol) { shared += 1 }
+            if near(qb, pa, tol) { shared += 1 }
+            if near(qb, pb, tol) { shared += 1 }
+            let qd = qb.sub(qa)
+            if shared == 1 && rim {
+                if std.f64.abs(qd.dot(ax)) <= tol {
+                    let (s, f) = if qa.sub(pa).len() <= tol || qb.sub(pa).len() <= tol { (pa, pb) } else { (pb, pa) }
+                    let other = if qa.sub(s).len() <= tol { qb } else { qa }
+                    let c = clamp(f.sub(s).norm().dot(other.sub(s).norm()), -1.0, 0.999999)
+                    shrink = shrink + std.f64.sqrt((1.0 + c) / (1.0 - c))
+                }
+            } else if shared == 1 {
+                let f1 = !prism && std.f64.abs(qd.dot(n1)) <= plane_tol
+                let f2 = !prism && std.f64.abs(qd.dot(n2)) <= plane_tol
+                let lim = qd.len() * 0.5 * if prism { 1.0 } else { qd.norm().cross(pb.sub(pa).norm()).len() }
+                if !f2 || f1 { w1 = fmin(w1, lim) }
+                if !f1 || f2 { w2 = fmin(w2, lim) }
+            }
+        }
+        if shrink > 0.0 {
+            w1 = fmin(w1, pb.sub(pa).len() * 0.9 / shrink)
+            w2 = w1
+        }
+        ws.push((w1, w2))
+    }
+    if convex {
+        let polys = sides(m)
+        let k: u64 = 0
+        for e in es {
+            let pls = bevel_planes(e.0, e.1, e.2, e.3, ws[k].0, ws[k].1, segs)
+            for pl in pls { clip_convex(mut polys, pl.0, pl.1) }
+            k += 1
+        }
+        if segs == 1 {
+            let ends = Vec.new<(bob.math.V3, bob.math.V3, f64)>()
+            let k: u64 = 0
+            for e in es {
+                let d = e.1.sub(e.0)
+                let l = d.len()
+                if l > 1e-12 {
+                    let wk = fmin(ws[k].0, ws[k].1)
+                    ends.push((e.0, d.mul(1.0 / l), wk))
+                    ends.push((e.1, d.mul(-1.0 / l), wk))
+                }
+                k += 1
+            }
+            let used = filled_bool(ends.len(), false)
+            let i: u64 = 0
+            while i < ends.len() {
+                if !used[i] {
+                    let v = ends[i].0
+                    let dirs = Vec.new<bob.math.V3>()
+                    let ww = w
+                    let j: u64 = i
+                    while j < ends.len() {
+                        if !used[j] && ends[j].0.sub(v).len() <= tol {
+                            used[j] = true
+                            dirs.push(ends[j].1)
+                            ww = fmin(ww, ends[j].2)
+                        }
+                        j += 1
+                    }
+                    if dirs.len() == 3 {
+                        let p0 = v.add(dirs[0].add(dirs[1]).mul(ww))
+                        let p1 = v.add(dirs[1].add(dirs[2]).mul(ww))
+                        let p2 = v.add(dirs[2].add(dirs[0]).mul(ww))
+                        let n = p1.sub(p0).cross(p2.sub(p0))
+                        if n.len() > 1e-14 {
+                            n = n.norm()
+                            if n.dot(v.sub(p0)) < 0.0 { n = n.neg() }
+                            clip_convex(mut polys, n, n.dot(p0))
+                        }
+                    }
+                }
+                i += 1
+            }
+        }
+        let out = bob.mesh.Mesh.new()
+        out.look_of(m)
+        for p in polys {
+            add_face(mut out, p.v)
+        }
+        bob.csg.cleanup(mut out)
+        return out
+    }
+    match foot.clone() {
+        .Some(f) => {
+            let (pts, holes, z0, z1) = f
+            if sel != "sharp" && (holes.faces.is_empty() || ((top || bot) && sel != "all")) {
+                let cut = Vec.new<(f64, f64)>()
+                let own = Vec.new<u64>()
+                if sel == "all" && segs == 1 {
+                    match round_outline(pts, w, 1) {
+                        .Some(o) => {
+                            cut = o.0
+                            own = o.1
+                        }
+                        .None => {}
+                    }
+                }
+                let cap = Vec.new<(f64, f64)>()
+                if !cut.is_empty() {
+                    let dirs = inset_dirs(pts, false)
+                    let c = inset(pts, dirs, fmin(w, (z1 - z0) * 0.45))
+                    for i in own { cap.push(c[i]) }
+                }
+                let rr: Option<bob.mesh.Mesh> = .None
+                if sel == "vertical" {
+                    match round_outline(pts, w, segs) {
+                        .Some(o) => { rr = .Some(bob.mesh.extrude2d(o.0, z0, z1)) }
+                        .None => {}
+                    }
+                } else if top && bot && sel == "all" {
+                    if !cut.is_empty() {
+                        rr = rim_rings(cut, z0, z1, w, 1, true, true, cap)
+                    }
+                } else if top || bot {
+                    rr = rim_rings(pts, z0, z1, w, segs, top, bot, Vec.new<(f64, f64)>())
+                }
+                match rr {
+                    .Some(o) => {
+                        let oo = o
+                        if sel == "all" { bob.mesh.weld(mut oo, w * 1e-9) }
+                        if !holes.faces.is_empty() {
+                            oo = bob.csg.boolean(oo, holes, bob.csg.Op.Subtract)
+                        }
+                        oo.look_of(m)
+                        return oo
+                    }
+                    .None => {}
+                }
+            }
+        }
+        .None => {}
+    }
+    let ray = bob.csg.RayGrid.new(m, lo, hi)
+    let n = es.len()
+    let fills = filled_bool(n, false)
+    let hollow = select_edges(m, "concave")
+    let k: u64 = 0
+    while k < n {
+        let e = es[k]
+        let ww = ws[k]
+        fills[k] = ray.inside(e.0.add(e.1).mul(0.5).add(e.2.sub(e.3).mul(fmin(ww.0, ww.1) * 0.01)))
+        k += 1
+    }
+    let link = filled_u64(n * 2, UMAX)
+    let a: u64 = 0
+    while a < n * 2 {
+        let b = pair_next(a)
+        while b < n * 2 {
+            if end_of(es, a).sub(end_of(es, b)).len() <= tol {
+                link[a] = if link[a] == UMAX { b } else { UMAX - 1 }
+                link[b] = if link[b] == UMAX { a } else { UMAX - 1 }
+            }
+            b += 1
+        }
+        a += 1
+    }
+    let a2: u64 = 0
+    while a2 < n * 2 {
+        let lb = link[a2]
+        if lb < n * 2 && !(link[lb] == a2 && !fills[a2 / 2] && !fills[lb / 2] && bends_in(es, a2, lb) && bends_in(es, lb, a2)) {
+            link[a2] = UMAX
+        }
+        a2 += 1
+    }
+    let cutters = Vec.new<(bob.mesh.Mesh, bool, bob.math.V3, f64)>()
+    let done = filled_bool(n, false)
+    let s: u64 = 0
+    while s < n {
+        if done[s] {
+            s += 1
+            continue
+        }
+        let at = s * 2
+        let closed = false
+        while link[at] < n * 2 && !closed {
+            at = flip(link[at])
+            closed = at / 2 == s
+        }
+        let ch = Vec.new<u64>()
+        while at < n * 2 && !done[at / 2] {
+            ch.push(flip(at))
+            done[at / 2] = true
+            at = link[flip(at)]
+        }
+        let e0 = es[s]
+        let ww = ws[s]
+        let fill = fills[s]
+        let run0 = chain_run(es, ws, closed, fill, hollow, ray, flip(ch[0]), tol)
+        let run1 = chain_run(es, ws, closed, fill, hollow, ray, ch[ch.len() - 1], tol)
+        let cc = chain_cutter(es, ws, ch, closed, segs, fill, (run0, run1))
+        if cc is .Some(c) {
+            let o = e0.0.add(e0.1).mul(0.5)
+            let r = e0.1.sub(e0.0).len() * 0.5 + fmax(ww.0, ww.1) * 3.0
+            if ch.len() > 1 {
+                o = bob.math.V3.splat(0.0)
+                for p in c.verts { o = o.add(p.mul(1.0 / c.verts.len().to_f64())) }
+                r = pad
+                for p in c.verts { r = fmax(r, p.sub(o).len() + pad) }
+            }
+            cutters.push((c, fill, o, r))
+        }
+        s += 1
+    }
+    if cutters.is_empty() {
+        return m.clone()
+    }
+    let out = m.clone()
+    let r0 = bob.mesh.closed_shape(out)
+    let quick = r0.is_some()
+    let tries: u64 = 4
+    loop {
+        let work = Vec.new<Vec<u64>>()
+        let pi: u64 = 0
+        while pi < 2 {
+            let pass = pi == 1
+            let first = work.len()
+            let i = cutters.len()
+            while i > 0 {
+                i -= 1
+                if cutters[i].1 == pass {
+                    let c = cutters[i].2
+                    let r = cutters[i].3
+                    let found = false
+                    let wi = first
+                    while wi < work.len() && !found {
+                        let close = false
+                        for j in work[wi] {
+                            if near(c, cutters[j].2, r + cutters[j].3 + pad) { close = true }
+                        }
+                        if !close {
+                            work[wi].push(i)
+                            found = true
+                        }
+                        wi += 1
+                    }
+                    if !found {
+                        let nb = Vec.new<u64>()
+                        nb.push(i)
+                        work.push(nb)
+                    }
+                }
+            }
+            pi += 1
+        }
+        while work.len() > 0 {
+            let b = work[work.len() - 1].clone()
+            work.truncate(work.len() - 1)
+            let op = if cutters[b[0]].1 { bob.csg.Op.Union } else { bob.csg.Op.Subtract }
+            if quick {
+                let rest = Vec.new<u64>()
+                let off: u64 = 0
+                while off < b.len() {
+                    let end = if off + 8 < b.len() { off + 8 } else { b.len() }
+                    let c = bob.mesh.Mesh.new()
+                    let tools = Vec.new<bob.mesh.Mesh>()
+                    let jj = off
+                    while jj < end {
+                        let j = b[jj]
+                        c.append(cutters[j].0)
+                        tools.push(cutters[j].0.clone())
+                        jj += 1
+                    }
+                    let br = bob.csg.boolean_near(mut out, c, tools, op, true)
+                    if br.is_err() {
+                        let jj2 = off
+                        while jj2 < end {
+                            let j = b[jj2]
+                            let t = cutters[j].0.clone()
+                            let one = Vec.new<bob.mesh.Mesh>()
+                            one.push(cutters[j].0.clone())
+                            let r2 = bob.csg.boolean_near(mut out, t, one, op, true)
+                            match r2 {
+                                .Err(true) => { rest.push(j) }
+                                _ => {}
+                            }
+                            jj2 += 1
+                        }
+                    }
+                    off = end
+                }
+                b = rest
+                if b.is_empty() || tries == 0 { continue }
+            }
+            let c = bob.mesh.Mesh.new()
+            for j in b { c.append(cutters[j].0) }
+            let next = if r0.is_some() && (b.len() > 1 || tries == 0) {
+                bob.csg.boolean_once(out, c, op)
+            } else {
+                bob.csg.boolean(out, c, op)
+            }
+            if r0.is_none() || same_closed(bob.mesh.closed_shape(next), r0) {
+                out = next
+                continue
+            }
+            if b.len() == 1 {
+                if tries > 1 { tries -= 1 } else { tries = 0 }
+            }
+            if b.len() > 1 {
+                let h = b.len() / 2
+                let hi = Vec.new<u64>()
+                let lo2 = Vec.new<u64>()
+                let u: u64 = 0
+                while u < b.len() {
+                    if u < h { lo2.push(b[u]) } else { hi.push(b[u]) }
+                    u += 1
+                }
+                work.push(hi)
+                work.push(lo2)
+            }
+        }
+        if quick { bob.csg.cleanup(mut out) }
+        if !quick || same_closed(bob.mesh.closed_shape(out), r0) { break }
+        quick = false
+        out = m.clone()
+    }
+    out
+}
+
+fn chain_run(es: [(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)], ws: [(f64, f64)], closed: bool, fill: bool, hollow: [(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)], ray: bob.csg.RayGrid, end: u64, tol: f64) -> bool {
+    let e = es[end / 2]
+    let p = end_of(es, end)
+    let d = p.sub(end_of(es, flip(end))).norm()
+    let w = fmin(ws[end / 2].0, ws[end / 2].1)
+    if closed || fill { return true }
+    let hollow_hit = false
+    for h in hollow {
+        if h.0.sub(p).len() <= tol || h.1.sub(p).len() <= tol { hollow_hit = true }
+    }
+    !(hollow_hit && ray.inside(p.add(d.mul(w * 0.5)).sub(e.2.add(e.3).mul(w * 0.01))))
+}
+
+/// The outline (counter-clockwise), the holes as prisms reaching past both caps, and the z
+/// range of a straight z prism.
+fn z_foot(m: bob.mesh.Mesh) -> Option<(Vec<(f64, f64)>, bob.mesh.Mesh, f64, f64)> {
+    let pair = match bob.inset.flat_sides(m) {
+        .Some(x) => x
+        .None => { return .None }
+    }
+    let (e, norm) = pair
+    let (lo, hi) = m.bbox()
+    let zt = (hi.z - lo.z) * 1e-4
+    let outer = Vec.new<(f64, f64)>()
+    let holes = bob.mesh.Mesh.new()
+    let ok = zt > 1e-12
+    let seen = filled_bool(e.len(), false)
+    let i: u64 = 0
+    while i < e.len() {
+        let l = Vec.new<(f64, f64)>()
+        let h = i
+        while rim4(e, h).0 != UMAX && !seen[h] {
+            seen[h] = true
+            let p = m.verts[rim4(e, h).0]
+            let nz = norm[rim4(e, h).2].z
+            let up = std.f64.abs(p.z - hi.z) < zt
+            ok = ok && (up || std.f64.abs(p.z - lo.z) < zt) && (std.f64.abs(nz) < 0.02 || (std.f64.abs(nz) > 0.99 && up == (nz > 0.0)))
+            if nz > 0.99 {
+                l.push((p.x, p.y))
+            }
+            h = rim4(e, h).1
+        }
+        if !l.is_empty() {
+            ok = ok && l.len() > 2 && !crosses(l)
+            if bob.csg.area2(l) > 0.0 {
+                ok = ok && outer.is_empty()
+                outer = l
+            } else {
+                let prism = bob.mesh.extrude2d(l, lo.z + lo.z - hi.z, hi.z + hi.z - lo.z)
+                holes.append(prism)
+            }
+        }
+        i += 1
+    }
+    if ok && !outer.is_empty() { .Some((outer, holes, lo.z, hi.z)) } else { .None }
+}
+
+/// The two caps can have different ear diagonals. As each corner moves along
+/// its miter, keep at least 5% of every original triangle's signed area.
+fn sharp_rim_width(m: bob.mesh.Mesh, pts: [(f64, f64)], z0: f64, z1: f64, w_in: f64) -> Option<f64> {
+    let w = w_in
+    let (vs, ts) = m.tri_mesh()
+    let dirs = Vec.new<bob.math.V3>()
+    for v in vs {
+        if v.z != z0 && v.z != z1 { return .None }
+        let found = false
+        let pos: u64 = 0
+        let ii: u64 = 0
+        while ii < pts.len() {
+            if pts[ii].0 == v.x && pts[ii].1 == v.y {
+                found = true
+                pos = ii
+                break
+            }
+            ii += 1
+        }
+        if !found { return .None }
+        let (_, a, b, _, _) = corner(pts, pos)
+        let den = 1.0 - a.0 * b.0 - a.1 * b.1
+        dirs.push(bob.math.v3((a.1 - b.1) / den, (b.0 - a.0) / den, 0.0))
+    }
+    for t in ts {
+        let i = t[0].to_u64()
+        let j = t[1].to_u64()
+        let k = t[2].to_u64()
+        let p = vs[j].sub(vs[i])
+        let q = vs[k].sub(vs[i])
+        if p.z != 0.0 || q.z != 0.0 { continue }
+        let u = dirs[j].sub(dirs[i])
+        let vv = dirs[k].sub(dirs[i])
+        let area = p.cross(q).z
+        if area == 0.0 { return .None }
+        let a = u.cross(vv).z / area
+        let b = (p.cross(vv).z + u.cross(q).z) / area
+        let disc = b * b - 4.0 * 0.95 * a
+        if disc >= 0.0 {
+            let d = std.f64.sqrt(disc)
+            if b > 0.0 && a < 0.0 {
+                w = fmin(w, (b + d) / (-2.0 * a))
+            } else if d > b {
+                w = fmin(w, 2.0 * 0.95 / (d - b))
+            }
+        }
+    }
+    .Some(w)
+}
+
+/// Corner i of a ring: the point, unit vectors to the previous and next points, and
+/// the lengths of those two sides.
+pub fn corner(p: [(f64, f64)], i: u64) -> ((f64, f64), (f64, f64), (f64, f64), f64, f64) {
+    let n = p.len()
+    let a = p[(i + n - 1) % n]
+    let b = p[i]
+    let c = p[if i + 1 == n { 0 } else { i + 1 }]
+    let (x1, y1, x2, y2) = (a.0 - b.0, a.1 - b.1, c.0 - b.0, c.1 - b.1)
+    let l1 = std.f64.sqrt(x1 * x1 + y1 * y1)
+    let l2 = std.f64.sqrt(x2 * x2 + y2 * y2)
+    (b, (x1 / l1, y1 / l1), (x2 / l2, y2 / l2), l1, l2)
+}
+
+/// Whether two sides of a ring cross, or one doubles back along the side before it.
+pub fn crosses(p: [(f64, f64)]) -> bool {
+    let n = p.len()
+    let i: u64 = 0
+    while i < n {
+        let (_, u1, u2, _, _) = corner(p, i)
+        if std.f64.abs(u1.0 * u2.1 - u1.1 * u2.0) < 1e-12 && u1.0 * u2.0 + u1.1 * u2.1 > 0.0 {
+            return true
+        }
+        let j = i + 2
+        while j < n {
+            if (i > 0 || j + 1 < n) && bob.csg.seg_cross(p[i], p[(i + 1) % n], p[j], p[(j + 1) % n]) {
+                return true
+            }
+            j += 1
+        }
+        i += 1
+    }
+    false
+}
+
+/// The outline with each corner turning 20 degrees or more cut back by up to w along
+/// both sides (no more than half of either), chamfered or rounded with segs segments.
+fn round_outline(p: [(f64, f64)], w: f64, segs: u64) -> Option<(Vec<(f64, f64)>, Vec<u64>)> {
+    let out = Vec.new<(f64, f64)>()
+    let own = Vec.new<u64>()
+    let i: u64 = 0
+    while i < p.len() {
+        let (b, u1, u2, l1, l2) = corner(p, i)
+        let dot = u1.0 * u2.0 + u1.1 * u2.1
+        if dot < -0.9396926 {
+            out.push(b)
+            own.push(i)
+        } else {
+            let d = fmin(w, fmin(l1, l2) * 0.5)
+            let half = std.f64.acos(dot) * 0.5
+            let dc = d / std.f64.cos(half) / std.f64.sqrt(2.0 + 2.0 * dot)
+            let ctr = (b.0 + (u1.0 + u2.0) * dc, b.1 + (u1.1 + u2.1) * dc)
+            let rr = d * std.f64.tan(half)
+            let a0 = std.f64.atan2(u1.1 * d + b.1 - ctr.1, u1.0 * d + b.0 - ctr.0)
+            let da = std.f64.atan2(u2.1 * d + b.1 - ctr.1, u2.0 * d + b.0 - ctr.0) - a0
+            if da > PI { da -= 2.0 * PI }
+            if da < -PI { da += 2.0 * PI }
+            let s: u64 = 0
+            while s <= segs {
+                let t = a0 + da * s.to_f64() / segs.to_f64()
+                let q = (ctr.0 + rr * std.f64.cos(t), ctr.1 + rr * std.f64.sin(t))
+                let keep = true
+                if out.len() > 0 {
+                    let l = out[out.len() - 1]
+                    if std.f64.abs(l.0 - q.0) + std.f64.abs(l.1 - q.1) <= w * 1e-9 { keep = false }
+                }
+                if keep {
+                    out.push(q)
+                    own.push(i)
+                }
+                s += 1
+            }
+        }
+        i += 1
+    }
+    if out.len() > 0 {
+        let a = out[0]
+        let b = out[out.len() - 1]
+        if std.f64.abs(a.0 - b.0) + std.f64.abs(a.1 - b.1) <= w * 1e-9 {
+            out.truncate(out.len() - 1)
+            own.truncate(own.len() - 1)
+        }
+    }
+    if crosses(out) { .None } else { .Some((out, own)) }
+}
+
+/// Displacement per unit inset on a counter-clockwise outline. Near a pointed
+/// tip the two offset lines meet far down the part. Move one width toward the
+/// mean of the ring instead, as Sculta does for miters longer than sqrt(20).
+fn inset_dirs(p: [(f64, f64)], limit_miters: bool) -> Vec<bob.math.V3> {
+    let mean = bob.math.V3.zero()
+    for q in p {
+        mean = mean.add(bob.math.v3(q.0, q.1, 0.0))
+    }
+    let mean = mean.mul(1.0 / p.len().to_f64())
+    let dirs = Vec.new<bob.math.V3>()
+    let i: u64 = 0
+    while i < p.len() {
+        let (b, u1, u2, _, _) = corner(p, i)
+        let den = 1.0 - u1.0 * u2.0 - u1.1 * u2.1
+        let dir = if limit_miters && den < 0.1 {
+            mean.sub(bob.math.v3(b.0, b.1, 0.0)).norm()
+        } else {
+            bob.math.v3((u1.1 - u2.1) / den, (u2.0 - u1.0) / den, 0.0)
+        }
+        dirs.push(dir)
+        i += 1
+    }
+    dirs
+}
+
+/// Keep at least a tenth of each edge and leave room for the opposite rim.
+/// A corner can run past the far wall without the final outline crossing itself.
+fn rim_width(p: [(f64, f64)], dirs: [bob.math.V3], w_in: f64) -> f64 {
+    let w = w_in
+    let gap2 = 1e300
+    let i: u64 = 0
+    while i < p.len() {
+        let j = (i + 1) % p.len()
+        let a = bob.math.v3(p[i].0, p[i].1, 0.0)
+        let side = bob.math.v3(p[j].0, p[j].1, 0.0).sub(a)
+        let len = side.len()
+        let t = side.norm()
+        let shrink = dirs[i].sub(dirs[j]).dot(t)
+        if shrink > 0.0 {
+            w = fmin(w, 0.9 * len / shrink)
+        }
+        let inward = bob.math.v3(t.y * -1.0, t.x, 0.0)
+        let k: u64 = 0
+        while k < p.len() {
+            if k != i && k != j && dirs[k].dot(inward) < -0.1 {
+                let r = bob.math.v3(p[k].0, p[k].1, 0.0).sub(a)
+                let gap = r.sub(t.mul(clamp(r.dot(t), 0.0, len)))
+                gap2 = fmin(gap2, gap.len2())
+            }
+            k += 1
+        }
+        i += 1
+    }
+    fmin(w, 0.45 * std.f64.sqrt(gap2))
+}
+
+fn inset(p: [(f64, f64)], dirs: [bob.math.V3], d: f64) -> Vec<(f64, f64)> {
+    let out = Vec.new<(f64, f64)>()
+    let i: u64 = 0
+    while i < p.len() {
+        let v = dirs[i].mul(d)
+        out.push((p[i].0 + v.x, p[i].1 + v.y))
+        i += 1
+    }
+    out
+}
+
+/// The prism rebuilt from rings of the outline inset along a chamfer (segs 1) or a
+/// quarter round at the top and/or bottom, or None if the inset outline folds.
+fn rim_rings(p: [(f64, f64)], z0: f64, z1: f64, w_in: f64, segs: u64, top: bool, bot: bool, cap: [(f64, f64)]) -> Option<bob.mesh.Mesh> {
+    let n = p.len()
+    let w = fmin(w_in, (z1 - z0) * if top && bot { 0.45 } else { 0.9 })
+    let dirs = Vec.new<bob.math.V3>()
+    if cap.len() == 0 { dirs = inset_dirs(p, true) }
+    let w2 = if cap.len() == 0 { rim_width(p, dirs, w) } else { w }
+    let end = Vec.new<(f64, f64)>()
+    if cap.len() == 0 {
+        end = inset(p, dirs, w2)
+    } else {
+        for q in cap { end.push(q) }
+    }
+    if crosses(end) {
+        return .None
+    }
+    let o = bob.mesh.Mesh.new()
+    let last = segs * 2 + 1
+    let k: u64 = 0
+    let s: u64 = 0
+    while s <= last {
+        let up = s > segs
+        let t = (if up { last - s } else { s }).to_f64() / segs.to_f64()
+        let a = t * PI * 0.5
+        let active = if up { top } else { bot }
+        let d = if !active {
+            0.0
+        } else if segs == 1 {
+            w2 * (1.0 - t)
+        } else {
+            w2 * (1.0 - std.f64.sin(a))
+        }
+        let h = if !active {
+            0.0
+        } else if segs == 1 {
+            w2 * t
+        } else {
+            w2 * (1.0 - std.f64.cos(a))
+        }
+        if active || s == 0 || s == last {
+            let zz = if up { z1 - h } else { z0 + h }
+            if d == 0.0 {
+                for q in p { o.add_vert(bob.math.v3(q.0, q.1, zz)) }
+            } else if d == w2 {
+                for q in end { o.add_vert(bob.math.v3(q.0, q.1, zz)) }
+            } else {
+                let mid = inset(p, dirs, d)
+                for q in mid { o.add_vert(bob.math.v3(q.0, q.1, zz)) }
+            }
+            k += 1
+        }
+        s += 1
+    }
+    let cap0 = Vec.new<u32>()
+    let cap1 = Vec.new<u32>()
+    let i: u64 = 0
+    while i < n {
+        cap0.push((n - 1 - i).to_u32())
+        cap1.push(((k - 1) * n + i).to_u32())
+        let r: u64 = 0
+        while r + 1 < k {
+            let a = (r * n + i).to_u32()
+            let b = (r * n + (i + 1) % n).to_u32()
+            let nn = n.to_u32()
+            o.quad(a, b, b + nn, a + nn)
+            r += 1
+        }
+        i += 1
+    }
+    o.faces.push(cap0)
+    o.faces.push(cap1)
+    .Some(o)
+}
+
+/// Profile points of a bevel around the edge corner at the origin.
+fn bevel_profile(pa: bob.math.V3, pb: bob.math.V3, n1: bob.math.V3, n2: bob.math.V3, w1: f64, w2: f64, segs: u64) -> Option<(bob.math.V3, Vec<bob.math.V3>)> {
+    let len = pb.sub(pa).len()
+    if len < 1e-9 {
+        return .None
+    }
+    let e = pb.sub(pa).mul(1.0 / len)
+    let t1 = e.cross(n1).norm()
+    if t1.dot(n2) > 0.0 { t1 = t1.neg() }
+    let t2 = e.cross(n2).norm()
+    if t2.dot(n1) > 0.0 { t2 = t2.neg() }
+    .Some((e, bevel_arc(t1.mul(w1), t2.mul(w2), t1.dot(t2), segs)))
+}
+
+/// Rational quadratic through a and b, with the corner at the origin.
+fn bevel_arc(a: bob.math.V3, b: bob.math.V3, dot: f64, segs: u64) -> Vec<bob.math.V3> {
+    let prof = Vec.new<bob.math.V3>()
+    prof.push(a)
+    let weight = std.f64.sin(std.f64.acos(clamp(dot, -1.0, 1.0)) * 0.5)
+    let i: u64 = 1
+    while i < segs {
+        let t = i.to_f64() / segs.to_f64()
+        let w0 = (1.0 - t) * (1.0 - t)
+        let w1 = 2.0 * t * (1.0 - t) * weight
+        let w2 = t * t
+        prof.push(a.mul(w0).add(b.mul(w2)).mul(1.0 / (w0 + w1 + w2)))
+        i += 1
+    }
+    prof.push(b)
+    prof
+}
+
+/// Half-spaces n.p <= w whose intersection with a convex solid bevels the edge.
+fn bevel_planes(pa: bob.math.V3, pb: bob.math.V3, n1: bob.math.V3, n2: bob.math.V3, w1: f64, w2: f64, segs: u64) -> Vec<(bob.math.V3, f64)> {
+    let out = Vec.new<(bob.math.V3, f64)>()
+    let pr = bevel_profile(pa, pb, n1, n2, w1, w2, segs)
+    match pr {
+        .Some(x) => {
+            let (e, prof) = x
+            let i: u64 = 0
+            while i + 1 < prof.len() {
+                let p0 = pa.add(prof[i])
+                let p1 = pa.add(prof[i + 1])
+                let n = e.cross(p1.sub(p0)).norm()
+                if n.dot(pa.sub(p0)) < 0.0 { n = n.neg() }
+                out.push((n, n.dot(p0)))
+                i += 1
+            }
+        }
+        .None => {}
+    }
+    out
+}
+
+/// End a % 2 (pa, pb) of edge a / 2.
+fn end_of(es: [(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)], a: u64) -> bob.math.V3 {
+    let e = es[a / 2]
+    if a % 2 == 0 { e.0 } else { e.1 }
+}
+
+/// Whether edge a / 2 runs on at its end a % 2 into edge b / 2 along a face they share,
+/// turning less than 45 degrees toward the side its cutter takes away.
+fn bends_in(es: [(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)], a: u64, b: u64) -> bool {
+    let e = es[a / 2]
+    let n1 = e.2
+    let n2 = e.3
+    let em = es[b / 2]
+    let m1 = em.2
+    let m2 = em.3
+    let d = end_of(es, a).sub(end_of(es, flip(a))).norm()
+    let f = end_of(es, flip(b)).sub(end_of(es, b)).norm()
+    let j = 1.0 - 1e-9
+    d.dot(f) > 0.7071 && f.dot(n1.add(n2)) > 1e-6 && fmax(fmax(n1.dot(m1), n1.dot(m2)), fmax(n2.dot(m1), n2.dot(m2))) > j
+}
+
+/// Edge code / 2 of a chain (see bevel), run from pa to pb if code is odd: its start, end,
+/// direction, how far its cutter runs on past an open end (a fill stops at the edge's
+/// ends), the cutter's profile, and its faces' normals, in the order of the faces of the
+/// edge before it, q.
+fn chain_edge(es: [(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)], ws: [(f64, f64)], code: u64, q: (bob.math.V3, bob.math.V3), segs: u64, fill: bool) -> Option<(bob.math.V3, bob.math.V3, bob.math.V3, f64, Vec<bob.math.V3>, (bob.math.V3, bob.math.V3))> {
+    let e = es[code / 2]
+    let pa = e.0
+    let pb = e.1
+    let n1 = e.2
+    let n2 = e.3
+    let w1 = ws[code / 2].0
+    let w2 = ws[code / 2].1
+    if code % 2 == 0 {
+        let t = pa
+        pa = pb
+        pb = t
+    }
+    if q.0.dot(n2) + q.1.dot(n1) > q.0.dot(n1) + q.1.dot(n2) {
+        let tn = n1
+        n1 = n2
+        n2 = tn
+        let tw = w1
+        w1 = w2
+        w2 = tw
+    }
+    let cp = cutter_profile(pa, pb, n1, n2, w1, w2, segs, fill)
+    match cp {
+        .Some(x) => {
+            let (e2, prof) = x
+            .Some((pa, pb, e2, if fill { 0.0 } else { fmax(w1, w2) }, prof, (n1, n2)))
+        }
+        .None => .None
+    }
+}
+
+/// The prism to subtract along a convex edge, or with `fill` the one to add into a
+/// concave edge (the faces then run toward each other's outside); or one cutter swept
+/// along a chain of edges, mitred where they meet.
+fn chain_cutter(es: [(bob.math.V3, bob.math.V3, bob.math.V3, bob.math.V3)], ws: [(f64, f64)], ch: [u64], closed: bool, segs: u64, fill: bool, run: (bool, bool)) -> Option<bob.mesh.Mesh> {
+    let nc = ch.len()
+    let rings = Vec.new<Vec<bob.math.V3>>()
+    let e0 = es[ch[0] / 2]
+    let n1 = e0.2
+    let n2 = e0.3
+    let last_res = chain_edge(es, ws, ch[nc - 1], (n1, n2), segs, fill)
+    let lr = match last_res {
+        .Some(t) => t
+        .None => { return .None }
+    }
+    let f = lr.2
+    let pf = lr.4
+    let q = lr.5
+    let j: u64 = 0
+    while j < nc {
+        let cr = chain_edge(es, ws, ch[j], if j == 0 { (n1, n2) } else { q }, segs, fill)
+        let tt = match cr {
+            .Some(t) => t
+            .None => { return .None }
+        }
+        let v = tt.0
+        let b = tt.1
+        let e = tt.2
+        let w = tt.3
+        let pk = tt.4
+        let nq = tt.5
+        let mv = e.add(f).norm()
+        let r = Vec.new<bob.math.V3>()
+        let t2 = Vec.new<bob.math.V3>()
+        let i: u64 = 0
+        while i < pk.len() {
+            let p = pk[i]
+            let o = pf[i]
+            if j == 0 && !closed {
+                r.push(v.sub(e.mul(if run.0 { w } else { 0.0 })).add(p))
+            } else {
+                r.push(v.add(onto(p, e, mv).add(onto(o, f, mv)).mul(0.5)))
+            }
+            t2.push(b.add(e.mul(if run.1 { w } else { 0.0 })).add(p))
+            i += 1
+        }
+        rings.push(r)
+        if j + 1 == nc && !closed {
+            rings.push(t2)
+        }
+        q = nq
+        f = e
+        pf = pk
+        j += 1
+    }
+    .Some(bob.mesh.skin(rings, closed))
+}
+
+/// p run along e to the plane through the origin across n.
+fn onto(p: bob.math.V3, e: bob.math.V3, n: bob.math.V3) -> bob.math.V3 {
+    p.sub(e.mul(p.dot(n) / e.dot(n)))
+}
+
+/// The edge's direction and the cutter's profile in the plane through the origin,
+/// perpendicular to it, with the corner at the origin.
+fn cutter_profile(pa: bob.math.V3, pb: bob.math.V3, n1: bob.math.V3, n2: bob.math.V3, w1: f64, w2: f64, segs: u64, fill: bool) -> Option<(bob.math.V3, Vec<bob.math.V3>)> {
+    let w = fmax(w1, w2)
+    let bp = bevel_profile(pa, pb, n1, n2, w1, w2, segs)
+    let bpr = match bp {
+        .Some(x) => x
+        .None => { return .None }
+    }
+    let e = bpr.0
+    let prof = bpr.1
+    let out_dir = n1.add(n2).norm()
+    if fill {
+        for i in 0..prof.len() {
+            prof[i] = prof[i].neg()
+        }
+        prof.push(out_dir.mul(w * -0.02))
+    } else {
+        let a = prof[0]
+        let b = prof[segs]
+        let h = w * 0.75
+        prof.push(b.add(n2.mul(h)))
+        prof.push(out_dir.mul(h * 2.0))
+        prof.push(a.add(n1.mul(h)))
+    }
+    .Some((e, prof))
+}
+
+/// Makes a face of the last n points of o.
+pub fn close(mut o: bob.mesh.Mesh, n: u64) {
+    let l = iota32(n.to_u32())
+    let base = (o.verts.len() - n).to_u32()
+    let i: u64 = 0
+    while i < l.len() {
+        l[i] = l[i] + base
+        i += 1
+    }
+    o.faces.push(l)
+}
+
+/// Adds a face of its own corners.
+fn add_face(mut o: bob.mesh.Mesh, f: [bob.math.V3]) {
+    for p in f {
+        o.add_vert(p)
+    }
+    close(mut o, f.len())
+}
+
+/// Bevels every sharp edge at once by moving corners, as Sculta does.
+fn bevel_split(m: bob.mesh.Mesh, w: f64, segs: u64, eps: f64) -> Option<bob.mesh.Mesh> {
+    let pair = match bob.inset.flat_sides(m) {
+        .Some(x) => x
+        .None => { return .None }
+    }
+    let (e, norm) = pair
+    let nh = e.len()
+    let sharp = filled_bool(nh, false)
+    let part = zeros(m.verts.len())
+    let pos = Vec.new<(bob.math.V3, bob.math.V3)>()
+    let h: u64 = 0
+    while h < nh {
+        let r = rim4(e, h)
+        pos.push((bob.math.V3.zero(), bob.math.V3.zero()))
+        if r.0 != UMAX {
+            pos[h] = (m.verts[r.0], bob.math.V3.zero())
+            if norm[r.2].dot(norm[rim4(e, r.3).2]) < 0.866025402784 {
+                sharp[h] = true
+                part[r.0] = bob.math.v3(1.0, 0.0, 0.0)
+            }
+        }
+        h += 1
+    }
+    let out: Option<bob.mesh.Mesh> = .None
+    let trial: u64 = 0
+    while trial < 20 {
+        let h: u64 = 0
+        while h < nh {
+            if sharp[h] {
+                let c = next_sharp(e, sharp, h)
+                let p = corner_in(m, e, norm, part, h, c, w)
+                let k = h
+                loop {
+                    k = bob.inset.around(e, k)
+                    pos[k] = p
+                    if k == c { break }
+                }
+            }
+            h += 1
+        }
+        let bad = Vec.new<bob.math.V3>()
+        let o = bob.mesh.Mesh.new()
+        let h: u64 = 0
+        while h < nh {
+            let r = rim4(e, h)
+            if r.0 != UMAX {
+                let d = bob.inset.along(m, e, h)
+                let pp = pos[h].0
+                let qq = pos[r.1].0
+                if qq.sub(pp).dot(d) < d.dot(d) * 0.05 {
+                    bad.push(pp)
+                    bad.push(qq)
+                }
+            }
+            if sharp[h] {
+                let n: u64 = 1
+                let k = next_sharp(e, sharp, h)
+                while k > h {
+                    n += 1
+                    k = next_sharp(e, sharp, k)
+                }
+                let s: u64 = 0
+                while s < segs {
+                    if h < r.3 {
+                        patch_at(mut o, e, sharp, pos, segs, h, s, 0)
+                        patch_at(mut o, e, sharp, pos, segs, h, s + 1, 0)
+                        patch_at(mut o, e, sharp, pos, segs, r.3, segs - s - 1, 0)
+                        patch_at(mut o, e, sharp, pos, segs, r.3, segs - s, 0)
+                        close(mut o, 4)
+                    }
+                    let u: u64 = 0
+                    while k == h && n == 3 && s + u < segs {
+                        patch_at(mut o, e, sharp, pos, segs, h, s + 1, u)
+                        patch_at(mut o, e, sharp, pos, segs, h, s, u)
+                        patch_at(mut o, e, sharp, pos, segs, h, s, u + 1)
+                        let cc: u64 = 3
+                        if s + u + 1 < segs {
+                            patch_at(mut o, e, sharp, pos, segs, h, s + 1, u + 1)
+                            cc = 4
+                        }
+                        close(mut o, cc)
+                        u += 1
+                    }
+                    s += 1
+                }
+                if k == h && n > 3 {
+                    let s2: u64 = 0
+                    let kk = k
+                    while s2 < n * segs {
+                        patch_at(mut o, e, sharp, pos, segs, kk, s2 % segs, 0)
+                        s2 += 1
+                        if s2 % segs == 0 { kk = next_sharp(e, sharp, kk) }
+                    }
+                    close(mut o, s2)
+                    if o.faces.len() > 0 {
+                        let li = o.faces.len() - 1
+                        o.faces[li].reverse()
+                    }
+                }
+            }
+            h += 1
+        }
+        if bad.is_empty() {
+            add_sides(e, norm, pos, mut o, mut bad)
+            let ts = bob.csg.tri_list(o)
+            let crs = bob.csg.crossings(ts, eps)
+            for i in crs {
+                let t = ts[i]
+                bad.push(t.0)
+                bad.push(t.1)
+                bad.push(t.2)
+            }
+        }
+        if bad.is_empty() {
+            bob.csg.cleanup(mut o)
+            let r = bob.mesh.report(m)
+            let q = bob.mesh.report(o)
+            if q.watertight && q.shells == r.shells && q.genus == r.genus { out = .Some(o) }
+            break
+        }
+        let hit = filled_bool(part.len(), false)
+        let last = bob.math.V3.splat(1e300)
+        let ord = sort_x(bad)
+        for idx in ord {
+            let p = bad[idx]
+            if p.x == last.x && p.y == last.y && p.z == last.z { continue }
+            last = p
+            let at: u64 = UMAX
+            let l = 1e300
+            let h2: u64 = 0
+            while h2 < nh {
+                let d = pos[h2].0.sub(p).len2()
+                if d < l && rim4(e, h2).0 != UMAX {
+                    at = h2
+                    l = d
+                }
+                h2 += 1
+            }
+            let v = rim4(e, at).0
+            if !hit[v] {
+                hit[v] = true
+                let x = part[v].x
+                let nx = if x > 0.1 { x * 0.5 } else { 0.0 }
+                part[v] = bob.math.v3(nx, part[v].y, part[v].z)
+            }
+        }
+        trial += 1
+    }
+    out
+}
+
+/// The next sharp edge round the start of h after h.
+fn next_sharp(e: [bob.inset.Rim], sharp: [bool], h: u64) -> u64 {
+    let c = bob.inset.around(e, h)
+    while !sharp[c] {
+        c = bob.inset.around(e, c)
+    }
+    c
+}
+
+/// The new corner between sharp edge h and the next one round, c.
+fn corner_in(m: bob.mesh.Mesh, e: [bob.inset.Rim], norm: [bob.math.V3], part: [bob.math.V3], h: u64, c: u64, w: f64) -> (bob.math.V3, bob.math.V3) {
+    let v = rim4(e, h).0
+    let n1 = norm[rim4(e, bob.inset.around(e, h)).2]
+    let n2 = norm[rim4(e, c).2]
+    let n = n1
+    let flat = true
+    let k = bob.inset.around(e, h)
+    while k != c {
+        k = bob.inset.around(e, k)
+        let q = norm[rim4(e, k).2]
+        n = n.add(q)
+        flat = flat && q.dot(n1) > 0.995
+    }
+    n = n.norm()
+    if h == c {
+        return (m.verts[v], n)
+    }
+    let u1 = bob.inset.along(m, e, h).norm()
+    let u2 = bob.inset.along(m, e, c).norm()
+    let s1 = if flat { n } else { n1 }
+    let s2 = if flat { n } else { n2 }
+    let a = u1.cross(s1).norm()
+    let b = s2.cross(u2).norm()
+    let q = a.add(b)
+    let dd = bob.math.V3.zero()
+    let ll = 1.0
+    if flat {
+        let den = 1.0 + a.dot(b)
+        if den > 0.15 {
+            dd = q
+            ll = 1.0 / den
+        } else {
+            dd = q.norm()
+            ll = 1.0
+        }
+    } else {
+        let kk = n1.cross(n2).norm()
+        dd = if kk.dot(q) < 0.0 { kk.neg() } else { kk }
+        ll = 2.0 / fmax(kk.cross(u1).len() + kk.cross(u2).len(), 0.8)
+    }
+    let dd2 = dd.mul(fmin(ll, 2.5 / dd.len()))
+    let t = w
+    let kk2 = h
+    loop {
+        let u = bob.inset.along(m, e, kk2)
+        let qq = dd2.dot(u)
+        if qq > u.len() * 1e-6 {
+            let frac = if part[rim4(e, rim4(e, kk2).3).0].x > 0.0 { 0.45 } else { 0.85 }
+            t = fmin(t, u.dot(u) / qq * frac)
+        }
+        if kk2 == c { break }
+        kk2 = bob.inset.around(e, kk2)
+    }
+    (m.verts[v].add(dd2.mul(t * part[v].x)), n)
+}
+
+/// The middle control point, times its weight, and the weight of the arc from a to b, each
+/// a point and the normal of the plane the arc is tangent to there.
+fn arc(a: (bob.math.V3, bob.math.V3), b: (bob.math.V3, bob.math.V3)) -> (bob.math.V3, f64) {
+    let g = a.1.dot(b.1)
+    let den = 1.0 - g * g
+    let q = a.0.add(b.0).mul(0.5)
+    if den > 0.05 {
+        let d = a.0.sub(q)
+        let r = d.dot(a.1)
+        let s = d.dot(b.1) * -1.0
+        let k = std.f64.sqrt((g + 1.0) * 0.5)
+        (q.add(a.1.mul((r - g * s) / den)).add(b.1.mul((s - g * r) / den)).mul(k), k)
+    } else {
+        (q, 1.0)
+    }
+}
+
+/// Adds point s, u of the patch at the start of h.
+fn patch_at(mut o: bob.mesh.Mesh, e: [bob.inset.Rim], sharp: [bool], pos: [(bob.math.V3, bob.math.V3)], segs: u64, h: u64, s: u64, u: u64) {
+    let k = next_sharp(e, sharp, h)
+    let l = next_sharp(e, sharp, k)
+    let t = segs - s - u
+    let _ = o.add_vert(blend(pos[h], pos[k], pos[l], bob.math.v3(t.to_f64(), s.to_f64(), u.to_f64())))
+}
+
+/// Point x of the patch between three corners, x their weights: arcs between each two.
+fn blend(a: (bob.math.V3, bob.math.V3), b: (bob.math.V3, bob.math.V3), c: (bob.math.V3, bob.math.V3), x: bob.math.V3) -> bob.math.V3 {
+    let p = arc(a, b)
+    let q = arc(b, c)
+    let r = arc(c, a)
+    let i = 2.0 * x.x * x.y
+    let j = 2.0 * x.y * x.z
+    let k = 2.0 * x.z * x.x
+    let s = p.0.mul(i).add(q.0.mul(j)).add(r.0.mul(k)).add(a.0.mul(x.x * x.x)).add(b.0.mul(x.y * x.y)).add(c.0.mul(x.z * x.z))
+    s.mul(1.0 / (p.1 * i + q.1 * j + r.1 * k + x.dot(x)))
+}
+
+/// Adds the flat sides to the strips and patches in o. The corners of one that cannot be cut
+/// into faces, as where its outlines cross, go in bad.
+fn add_sides(e: [bob.inset.Rim], norm: [bob.math.V3], pos: [(bob.math.V3, bob.math.V3)], mut o: bob.mesh.Mesh, mut bad: Vec<bob.math.V3>) {
+    let starts = lists(norm.len())
+    let seen = filled_bool(e.len(), false)
+    let h: u64 = 0
+    while h < e.len() {
+        let k = h
+        while rim4(e, k).0 != UMAX && !seen[k] {
+            if k == h {
+                starts[rim4(e, h).2].push(h.to_u32())
+            }
+            seen[k] = true
+            k = rim4(e, k).1
+        }
+        h += 1
+    }
+    let i: u64 = 0
+    while i < starts.len() {
+        let loops = Vec.new<Vec<bob.math.V3>>()
+        let first = bad.len()
+        for s in starts[i] {
+            let sv = s.to_u64()
+            let k = sv
+            let l = Vec.new<bob.math.V3>()
+            loop {
+                l.push(pos[k].0)
+                bad.push(pos[k].0)
+                k = rim4(e, k).1
+                if k == sv { break }
+            }
+            loops.push(l)
+        }
+        let tl = bob.csg.triangulate_loops(loops, norm[i], 0.0)
+        match tl {
+            .Some(fs) => {
+                for f in fs {
+                    add_face(mut o, f)
+                }
+                bad.truncate(first)
+            }
+            .None => {}
+        }
+        i += 1
+    }
+}
+
+fn sort_angle(ps_in: Vec<(f64, bob.math.V3)>) -> Vec<(f64, bob.math.V3)> {
+    let ps = ps_in.clone()
+    let n = ps.len()
+    if n < 2 { return ps }
+    let ord = Vec.new<u64>()
+    for i in 0..n { ord.push(i) }
+    let tmp = filled_u64(n, 0)
+    let w: u64 = 1
+    while w < n {
+        let lo: u64 = 0
+        while lo < n {
+            let mid = if lo + w < n { lo + w } else { n }
+            let hi = if lo + 2 * w < n { lo + 2 * w } else { n }
+            let i = lo
+            let j = mid
+            let k = lo
+            while i < mid && j < hi {
+                if ps[ord[i]].0 <= ps[ord[j]].0 {
+                    tmp[k] = ord[i]
+                    i += 1
+                } else {
+                    tmp[k] = ord[j]
+                    j += 1
+                }
+                k += 1
+            }
+            while i < mid { tmp[k] = ord[i]; i += 1; k += 1 }
+            while j < hi { tmp[k] = ord[j]; j += 1; k += 1 }
+            lo += 2 * w
+        }
+        for t in 0..n { ord[t] = tmp[t] }
+        w *= 2
+    }
+    let out = Vec.new<(f64, bob.math.V3)>()
+    for i in ord { out.push(ps[i]) }
+    out
+}
+
+/// Offsets every vertex inward by t along its face planes; false when that turns the solid or some
+/// of its faces inside out.
+pub fn offset_inward(m: bob.mesh.Mesh, t: f64) -> (bob.mesh.Mesh, bool) {
+    let out = offset_raw(m, t, 0.0, -1.0)
+    let (lo, hi) = out.bbox()
+    let tol = 1e-6 * fmax(1.0, hi.sub(lo).len())
+    let ok = turned(m, out, tol) < 0.02
+    bob.mesh.weld(mut out, tol)
+    (out, ok)
+}
+
+/// The share of the surface of `o`, an offset of `m` with the same faces, that is turned over.
+fn turned(m: bob.mesh.Mesh, o: bob.mesh.Mesh, tol: f64) -> f64 {
+    if m.volume() * o.volume() < 0.0 {
+        return 1.0
+    }
+    let bad = 0.0
+    let all = 1e-300
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let n = m.face_normal(f)
+        let p = o.verts[f[0].to_u64()]
+        let s = 0.0
+        let i: u64 = 1
+        while i + 1 < f.len() {
+            let a = o.verts[f[i].to_u64()]
+            let b = o.verts[f[i + 1].to_u64()]
+            s += a.sub(p).cross(b.sub(p)).dot(n)
+            i += 1
+        }
+        all += std.f64.abs(s)
+        if s < -tol * tol {
+            bad -= s
+        }
+        fi += 1
+    }
+    bad / all
+}
+
+/// Like offset_inward, but keeps the vertex order of `m`.
+fn offset_raw(m: bob.mesh.Mesh, t: f64, top: f64, tol: f64) -> bob.mesh.Mesh {
+    let n = m.verts.len()
+    let vn = Vec.new<Vec<bob.math.V3>>()
+    let i: u64 = 0
+    while i < n {
+        vn.push(Vec.new<bob.math.V3>())
+        i += 1
+    }
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let fnrm = m.face_normal(f)
+        for vi in f {
+            let idx = vi.to_u64()
+            let dup = false
+            for q in vn[idx] {
+                if q.dot(fnrm) > 0.9999 {
+                    dup = true
+                    break
+                }
+            }
+            if !dup {
+                vn[idx].push(fnrm)
+            }
+        }
+        fi += 1
+    }
+    let out = m.clone()
+    let i2: u64 = 0
+    while i2 < n {
+        let p = m.verts[i2]
+        let ns_len = vn[i2].len()
+        if ns_len == 0 {
+            i2 += 1
+            continue
+        }
+        let avg = bob.math.V3.zero()
+        for q in vn[i2] {
+            avg = avg.add(q)
+        }
+        let avg = avg.norm()
+        let reg = 1e-10
+        let a00 = 0.0
+        let a01 = 0.0
+        let a02 = 0.0
+        let a11 = 0.0
+        let a12 = 0.0
+        let a22 = 0.0
+        let r0 = 0.0
+        let r1 = 0.0
+        let r2 = 0.0
+        let guess = p.sub(avg.mul(t))
+        for q in vn[i2] {
+            let d = if q.z > 0.999 && std.f64.abs(p.z - top) < tol { q.dot(p) + t } else { q.dot(p) - t }
+            a00 += q.x * q.x
+            a01 += q.x * q.y
+            a02 += q.x * q.z
+            a11 += q.y * q.y
+            a12 += q.y * q.z
+            a22 += q.z * q.z
+            r0 += q.x * d
+            r1 += q.y * d
+            r2 += q.z * d
+        }
+        a00 += reg
+        a11 += reg
+        a22 += reg
+        r0 += reg * guess.x
+        r1 += reg * guess.y
+        r2 += reg * guess.z
+        out.verts[i2] = solve3(a00, a01, a02, a01, a11, a12, a02, a12, a22, r0, r1, r2) ?? guess
+        i2 += 1
+    }
+    let adj = lists(n)
+    let fi2: u64 = 0
+    while fi2 < m.faces.len() {
+        let f = m.faces[fi2]
+        let k = f.len()
+        let j: u64 = 0
+        while j < k {
+            let a = f[j]
+            let b = f[(j + 1) % k]
+            adj[a.to_u64()].push(b)
+            adj[b.to_u64()].push(a)
+            j += 1
+        }
+        fi2 += 1
+    }
+    let moved = Vec.new<(u64, bob.math.V3)>()
+    let i3: u64 = 0
+    while i3 < n {
+        if vn[i3].len() == 2 {
+            let e = vn[i3][0].cross(vn[i3][1]).norm()
+            let p = m.verts[i3]
+            let ca = walk_corner(m, vn, adj, i3, e.neg())
+            let cb = walk_corner(m, vn, adj, i3, e)
+            if ca != UMAX && cb != UMAX {
+                let pa = m.verts[ca]
+                let ab = m.verts[cb].sub(pa)
+                let l2 = ab.len2()
+                if l2 > 1e-24 {
+                    let s = p.sub(pa).dot(ab) / l2
+                    let qa = out.verts[ca]
+                    moved.push((i3, qa.add(out.verts[cb].sub(qa).mul(s))))
+                }
+            }
+        }
+        i3 += 1
+    }
+    for mv in moved {
+        out.verts[mv.0] = mv.1
+    }
+    out
+}
+
+fn walk_corner(m: bob.mesh.Mesh, vn: Vec<Vec<bob.math.V3>>, adj: Vec<Vec<u32>>, i: u64, d: bob.math.V3) -> u64 {
+    let n = m.verts.len()
+    let ns0 = vn[i][0]
+    let ns1 = vn[i][1]
+    let cur = i
+    let steps: u64 = 0
+    while steps < n {
+        steps += 1
+        let pc = m.verts[cur]
+        let nxt = UMAX
+        for b in adj[cur] {
+            if m.verts[b.to_u64()].sub(pc).norm().dot(d) > 1.0 - 1e-9 {
+                nxt = b.to_u64()
+            }
+        }
+        if nxt == UMAX {
+            return UMAX
+        }
+        if vn[nxt].len() != 2 {
+            return nxt
+        }
+        for q in vn[nxt] {
+            if q.dot(ns0) < 0.9999 && q.dot(ns1) < 0.9999 {
+                return nxt
+            }
+        }
+        cur = nxt
+    }
+    UMAX
+}
+
+fn solve3(a00: f64, a01: f64, a02: f64, a10: f64, a11: f64, a12: f64, a20: f64, a21: f64, a22: f64, r0: f64, r1: f64, r2: f64) -> Option<bob.math.V3> {
+    let det = a00 * (a11 * a22 - a12 * a21)
+        - a01 * (a10 * a22 - a12 * a20)
+        + a02 * (a10 * a21 - a11 * a20)
+    if std.f64.abs(det) < 1e-18 {
+        return .None
+    }
+    let dx = r0 * (a11 * a22 - a12 * a21)
+        - a01 * (r1 * a22 - a12 * r2)
+        + a02 * (r1 * a21 - a11 * r2)
+    let dy = a00 * (r1 * a22 - a12 * r2)
+        - r0 * (a10 * a22 - a12 * a20)
+        + a02 * (a10 * r2 - r1 * a20)
+    let dz = a00 * (a11 * r2 - r1 * a21)
+        - a01 * (a10 * r2 - r1 * a20)
+        + r0 * (a10 * a21 - a11 * a20)
+    .Some(bob.math.v3(dx / det, dy / det, dz / det))
+}
+
+/// True if every edge of the mesh is convex (or flat).
+pub fn is_convex_solid(m: bob.mesh.Mesh) -> bool {
+    convex_planes(m).is_some()
+}
+
+/// The face planes of a convex solid: every vertex lies behind each. None for other solids.
+fn convex_planes(m: bob.mesh.Mesh) -> Option<Vec<(bob.math.V3, f64)>> {
+    let planes = face_planes(m)
+    let (lo, hi) = m.bbox()
+    let tol = 1e-7 * fmax(1.0, hi.sub(lo).len())
+    let groups = Vec.new<Side>()
+    let gi: u64 = 0
+    while gi < m.verts.len() {
+        let end = if gi + 32 < m.verts.len() { gi + 32 } else { m.verts.len() }
+        let c = Vec.new<bob.math.V3>()
+        let u = gi
+        while u < end {
+            c.push(m.verts[u])
+            u += 1
+        }
+        groups.push(side(c))
+        gi = end
+    }
+    for pl in planes {
+        for g in groups {
+            if !g.behind(pl.0, pl.1) {
+                let any = false
+                for p in g.v {
+                    if pl.0.dot(p) - pl.1 > tol { any = true }
+                }
+                if any { return .None }
+            }
+        }
+    }
+    .Some(planes)
+}
+
+/// Distinct face planes of a mesh.
+fn face_planes(m: bob.mesh.Mesh) -> Vec<(bob.math.V3, f64)> {
+    let planes = Vec.new<(bob.math.V3, f64)>()
+    let seen = Vec.new<(bob.math.V3, f64)>()
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let n = m.face_normal(f)
+        let w = n.dot(m.verts[f[0].to_u64()])
+        let dup = false
+        for pl in seen {
+            if pl.0.dot(n) > 1.0 - 1e-9 && std.f64.abs(pl.1 - w) < 1e-7 {
+                dup = true
+                break
+            }
+        }
+        if !dup {
+            seen.push((n, w))
+            planes.push((n, w))
+        }
+        fi += 1
+    }
+    planes
+}
+
+struct Side {
+    v: Vec<bob.math.V3>,
+    c: bob.math.V3,
+    r: f64,
+}
+
+/// Whether the ball tells that all points lie more than 1e-10 behind the plane, with room for
+/// rounding.
+pub fn Side.behind(s: Side, n: bob.math.V3, w: f64) -> bool {
+    let d = n.dot(s.c) - w + s.r
+    d < -1e-10 - 1e-9 * (s.r + std.f64.abs(w))
+}
+
+fn side(v: Vec<bob.math.V3>) -> Side {
+    let c0 = bob.math.V3.zero()
+    for p in v {
+        c0 = c0.add(p)
+    }
+    let c = c0.mul(1.0 / (if v.len() > 1 { v.len() } else { 1u64 }).to_f64())
+    let r = 0.0
+    for p in v {
+        r = fmax(r, p.sub(c).len())
+    }
+    Side { v: v.clone(), c: c, r: r }
+}
+
+fn sides(m: bob.mesh.Mesh) -> Vec<Side> {
+    let out = Vec.new<Side>()
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let v = Vec.new<bob.math.V3>()
+        for i in f {
+            v.push(m.verts[i.to_u64()])
+        }
+        out.push(side(v))
+        fi += 1
+    }
+    out
+}
+
+/// Clips a convex solid (its faces) by the half-space n.p <= w, capping the cut.
+fn clip_convex(mut polys: Vec<Side>, n: bob.math.V3, w: f64) {
+    let eps = 1e-10
+    let cut_pts = Vec.new<bob.math.V3>()
+    let kept: u64 = 0
+    let at: u64 = 0
+    while at < polys.len() {
+        let s = polys[at].clone()
+        let stays = s.v.len() >= 3 && Side.behind(s, n, w)
+        if !stays {
+            let poly = s.v.clone()
+            let k = poly.len()
+            let all_in = k >= 3
+            if all_in {
+                for p in poly {
+                    if !(n.dot(p) - w < -eps) { all_in = false }
+                }
+            }
+            if all_in {
+                stays = true
+            } else {
+                let np = Vec.new<bob.math.V3>()
+                let i: u64 = 0
+                while i < k {
+                    let a = poly[i]
+                    let b = poly[(i + 1) % k]
+                    let da = n.dot(a) - w
+                    let db = n.dot(b) - w
+                    if da <= eps {
+                        np.push(a)
+                        if std.f64.abs(da) <= eps {
+                            cut_pts.push(a)
+                        }
+                    }
+                    if (da < -eps && db > eps) || (da > eps && db < -eps) {
+                        let t = da / (da - db)
+                        let p = a.lerp(b, t)
+                        np.push(p)
+                        cut_pts.push(p)
+                    }
+                    i += 1
+                }
+                stays = np.len() >= 3
+                s = side(np)
+            }
+        }
+        if stays {
+            polys[kept] = s
+            kept += 1
+        }
+        at += 1
+    }
+    polys.truncate(kept)
+    if cut_pts.len() >= 3 {
+        let c0 = bob.math.V3.zero()
+        for p in cut_pts {
+            c0 = c0.add(p)
+        }
+        let c = c0.mul(1.0 / cut_pts.len().to_f64())
+        let u = bob.math.perp(n)
+        let v = n.cross(u)
+        let pts = Vec.new<(f64, bob.math.V3)>()
+        for p in cut_pts {
+            let d = p.sub(c)
+            let ang = std.f64.atan2(d.dot(v), d.dot(u))
+            let dup = false
+            for q in pts {
+                if q.1.sub(p).len2() < 1e-18 {
+                    dup = true
+                    break
+                }
+            }
+            if !dup {
+                pts.push((ang, p))
+            }
+        }
+        let pts2 = sort_angle(pts)
+        if pts2.len() >= 3 {
+            let cap = Vec.new<bob.math.V3>()
+            for q in pts2 {
+                cap.push(q.1)
+            }
+            let nn = bob.math.V3.zero()
+            let i: u64 = 1
+            while i + 1 < cap.len() {
+                nn = nn.add(cap[i].sub(cap[0]).cross(cap[i + 1].sub(cap[0])))
+                i += 1
+            }
+            if nn.dot(n) < 0.0 {
+                cap.reverse()
+            }
+            polys.push(side(cap))
+        }
+    }
+}
+
+/// Erosion of a convex solid by t (exact): intersect its face planes moved
+/// inward. Planes in `skip` are left out (open shells).
+fn erode_convex(m: bob.mesh.Mesh, planes: Vec<(bob.math.V3, f64)>, t: f64, open_top: bool) -> bob.mesh.Mesh {
+    let (lo, hi) = m.bbox()
+    let d = hi.sub(lo).len() + t * 4.0 + 1.0
+    let mat = bob.math.Mat.translate(lo.add(hi).mul(0.5)).mul(bob.math.Mat.scale(bob.math.V3.splat(d * 2.0)))
+    let big = bob.mesh.make_box(1.0, 1.0, 1.0).transformed(mat)
+    let polys = sides(big)
+    let tol = 1e-6 * fmax(1.0, hi.sub(lo).len())
+    for pl in planes {
+        if open_top && pl.0.z > 0.999 && std.f64.abs(pl.1 - hi.z) < tol {
+            continue
+        }
+        clip_convex(mut polys, pl.0, pl.1 - t)
+        if polys.is_empty() {
+            break
+        }
+    }
+    let out = bob.mesh.Mesh.new()
+    for p in polys {
+        let f = Vec.new<u32>()
+        for v in p.v {
+            f.push(out.add_vert(v))
+        }
+        out.faces.push(f)
+    }
+    bob.csg.cleanup(mut out)
+    out
+}
+
+/// Hollows a solid, leaving walls of thickness t; open_top removes the top cap.
+pub fn shell(m0: bob.mesh.Mesh, t: f64, open_top: bool) -> Option<bob.mesh.Mesh> {
+    let split = bob.mesh.split_warped(m0)
+    let m = split
+    let cp = convex_planes(m)
+    if cp is .Some(planes) {
+        let inner = erode_convex(m, planes, t, open_top)
+        if inner.faces.is_empty() {
+            return .None
+        }
+        return .Some(bob.csg.boolean(m, inner, bob.csg.Op.Subtract))
+    }
+    let (lo, hi) = m.bbox()
+    let tol = 1e-6 * fmax(hi.sub(lo).len(), 1.0)
+    let inner = offset_raw(m, t, hi.z, if open_top { tol } else { -1.0 })
+    if turned(m, inner, tol) > 0.0 {
+        return .None
+    }
+    if open_top {
+        let i: u64 = 0
+        while i < m.verts.len() {
+            if std.f64.abs(m.verts[i].z - hi.z) < tol && inner.verts[i].z < hi.z + 0.5 * t {
+                let ip = inner.verts[i]
+                inner.verts[i] = bob.math.v3(ip.x, ip.y, hi.z + t + 0.1 * hi.sub(lo).len())
+            }
+            i += 1
+        }
+    }
+    let (ilo, ihi) = inner.bbox()
+    bob.mesh.weld(mut inner, 1e-6 * fmax(1.0, ihi.sub(ilo).len()))
+    .Some(bob.csg.boolean(m, inner, bob.csg.Op.Subtract))
+}
+
+/// Catmull-Clark subdivision on a closed polygon mesh.
+pub fn subsurf(m: bob.mesh.Mesh, levels: u64, crease: f64) -> bob.mesh.Mesh {
+    let cur = m.clone()
+    let l: u64 = 0
+    while l < levels {
+        let next = catmull_clark(cur, crease)
+        cur = next
+        l += 1
+    }
+    cur
+}
+
+fn find_edge(ekeys: [(u32, u32)], a: u32, b: u32) -> u32 {
+    let key = if a < b { (a, b) } else { (b, a) }
+    let lo: u64 = 0
+    let hi = ekeys.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ekeys[mid] < key {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    lo.to_u32()
+}
+
+fn catmull_clark(m: bob.mesh.Mesh, crease: f64) -> bob.mesh.Mesh {
+    let nv = m.verts.len()
+    let ct = if crease > 0.0 { std.f64.cos(deg(crease)) } else { -2.0 }
+    let list = Vec.new<(u32, u32, u64)>()
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let k = f.len()
+        let i: u64 = 0
+        while i < k {
+            let a = f[i]
+            let b = f[(i + 1) % k]
+            if a < b { list.push((a, b, fi)) } else { list.push((b, a, fi)) }
+            i += 1
+        }
+        fi += 1
+    }
+    let ks = Vec.new<u64>()
+    for x in list { ks.push(pkey(x.0, x.1)) }
+    let ord = sort_order(ks)
+    let sorted = Vec.new<(u32, u32, u64)>()
+    for i in ord { sorted.push(list[i]) }
+    let ekeys = Vec.new<(u32, u32)>()
+    let efaces = Vec.new<(u64, u64)>()
+    let i: u64 = 0
+    while i < sorted.len() {
+        let a = sorted[i].0
+        let b = sorted[i].1
+        let f0 = sorted[i].2
+        if i + 1 < sorted.len() && sorted[i + 1].0 == a && sorted[i + 1].1 == b {
+            ekeys.push((a, b))
+            efaces.push((f0, sorted[i + 1].2))
+            i += 2
+        } else {
+            ekeys.push((a, b))
+            efaces.push((f0, UMAX))
+            i += 1
+        }
+    }
+    let fpts = Vec.new<bob.math.V3>()
+    fi = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let c = bob.math.V3.zero()
+        for i in f {
+            c = c.add(m.verts[i.to_u64()])
+        }
+        fpts.push(c.mul(1.0 / f.len().to_f64()))
+        fi += 1
+    }
+    let epts = Vec.new<bob.math.V3>()
+    let e: u64 = 0
+    while e < ekeys.len() {
+        let a = ekeys[e].0
+        let b = ekeys[e].1
+        let f0 = efaces[e].0
+        let f1 = efaces[e].1
+        let pa = m.verts[a.to_u64()]
+        let pb = m.verts[b.to_u64()]
+        if f1 == UMAX || (crease > 0.0 && m.face_normal(m.faces[f0]).dot(m.face_normal(m.faces[f1])) < ct) {
+            efaces[e] = (f0, UMAX)
+            epts.push(pa.add(pb).mul(0.5))
+        } else {
+            epts.push(pa.add(pb).add(fpts[f0]).add(fpts[f1]).mul(0.25))
+        }
+        e += 1
+    }
+    let fsum = filled_v3(nv, bob.math.V3.zero())
+    let fcount = filled_u64(nv, 0)
+    fi = 0
+    while fi < m.faces.len() {
+        for vi in m.faces[fi] {
+            let idx = vi.to_u64()
+            fsum[idx] = fsum[idx].add(fpts[fi])
+            fcount[idx] += 1
+        }
+        fi += 1
+    }
+    let esum = filled_v3(nv, bob.math.V3.zero())
+    let ecount = filled_u64(nv, 0)
+    let bsum = filled_v3(nv, bob.math.V3.zero())
+    let boundary = filled_u64(nv, 0)
+    e = 0
+    while e < ekeys.len() {
+        let a = ekeys[e].0.to_u64()
+        let b = ekeys[e].1.to_u64()
+        let mid = m.verts[a].add(m.verts[b]).mul(0.5)
+        esum[a] = esum[a].add(mid)
+        esum[b] = esum[b].add(mid)
+        ecount[a] += 1
+        ecount[b] += 1
+        if efaces[e].1 == UMAX {
+            boundary[a] += 1
+            bsum[a] = bsum[a].add(mid)
+            boundary[b] += 1
+            bsum[b] = bsum[b].add(mid)
+        }
+        e += 1
+    }
+    let out = bob.mesh.Mesh.new()
+    out.mat = m.mat.clone()
+    out.smooth = if m.smooth > 0.0 { m.smooth } else { 180.0 }
+    out.pivot = m.pivot.clone()
+    let vi: u64 = 0
+    while vi < nv {
+        let p = m.verts[vi]
+        let n = fcount[vi].to_f64()
+        let k = boundary[vi]
+        let bs = bsum[vi]
+        if fcount[vi] == 0 || k > 2 || (k > 0 && crease <= 0.0) {
+            out.add_vert(p)
+        } else if k == 2 {
+            out.add_vert(bs.mul(0.25).add(p.mul(0.5)))
+        } else if k == 1 {
+            out.add_vert(bs.add(p).mul(0.5))
+        } else {
+            let fa = fsum[vi].mul(1.0 / n)
+            let r = esum[vi].mul(1.0 / ecount[vi].to_f64())
+            out.add_vert(fa.add(r.mul(2.0)).add(p.mul(n - 3.0)).mul(1.0 / n))
+        }
+        vi += 1
+    }
+    let fbase = out.verts.len().to_u32()
+    for p in fpts { out.add_vert(p) }
+    let ebase = out.verts.len().to_u32()
+    for p in epts { out.add_vert(p) }
+    fi = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let k = f.len()
+        let i: u64 = 0
+        while i < k {
+            let prev = f[(i + k - 1) % k]
+            let cur = f[i]
+            let next = f[(i + 1) % k]
+            let e_prev = ebase + find_edge(ekeys, prev, cur)
+            let e_next = ebase + find_edge(ekeys, cur, next)
+            out.quad(cur, e_next, fbase + fi.to_u32(), e_prev)
+            i += 1
+        }
+        fi += 1
+    }
+    out
+}
+
+/// `v` with coordinate `a` (0, 1, 2) set to `x`.
+fn put(v: bob.math.V3, a: u64, x: f64) -> bob.math.V3 {
+    bob.math.v3(if a == 0 { x } else { v.x }, if a == 1 { x } else { v.y }, if a == 2 { x } else { v.z })
+}
+
+/// Point (i, j) of triangle a b c cut into n x n: a + (b - a) i / n + (c - a) j / n.
+fn grid(a: bob.math.V3, b: bob.math.V3, c: bob.math.V3, n: u64, i: u64, j: u64) -> bob.math.V3 {
+    a.add(b.sub(a).mul(i.to_f64() / n.to_f64())).add(c.sub(a).mul(j.to_f64() / n.to_f64()))
+}
+
+/// Adds triangle a b c to `o` as new vertices.
+fn add_tri(mut o: bob.mesh.Mesh, a: bob.math.V3, b: bob.math.V3, c: bob.math.V3) {
+    let v = o.verts.len().to_u32()
+    o.verts.push(a)
+    o.verts.push(b)
+    o.verts.push(c)
+    o.tri(v, v + 1, v + 2)
+}
+
+/// Cuts every triangle of `m` into `n` x `n` pieces and welds the shared vertices.
+fn deform_grid(m: bob.mesh.Mesh, tv: Vec<bob.math.V3>, ts: Vec<[u32; 3]>, n: u64, tol: f64) -> bob.mesh.Mesh {
+    let o = m.clone()
+    o.verts = Vec.new<bob.math.V3>()
+    o.faces = Vec.new<Vec<u32>>()
+    for t in ts {
+        let a = tv[t[0].to_u64()]
+        let b = tv[t[1].to_u64()]
+        let c = tv[t[2].to_u64()]
+        let i: u64 = 0
+        while i < n {
+            let j: u64 = 0
+            while j + i < n {
+                let p = grid(a, b, c, n, i, j)
+                let q = grid(a, b, c, n, i + 1, j)
+                let r = grid(a, b, c, n, i, j + 1)
+                add_tri(mut o, p, q, r)
+                if j + i + 1 < n {
+                    add_tri(mut o, q, grid(a, b, c, n, i + 1, j + 1), r)
+                }
+                j += 1
+            }
+            i += 1
+        }
+    }
+    bob.mesh.weld(mut o, tol)
+    o
+}
+
+fn lat_h(r: bob.math.V3, sz: bob.math.V3, a: u64) -> f64 {
+    clamp(r.axis(a) / fmax(sz.axis(a), 1e-6) + 0.5, 0.0, 1.0)
+}
+
+/// Sculta's deform: mode `md` 0 bend, 1 twist or 2 taper along axis `ax` by `ang` degrees or
+/// factor `k`, or 4 lattice the part's box into the 8 corners in `c8`, in (x, y, z) bit order.
+pub fn deform(m: bob.mesh.Mesh, md: u64, ax_in: u64, ang: f64, k: f64, steps: u64, c8: [bob.math.V3]) -> bob.mesh.Mesh {
+    let (tv, ts) = m.tri_mesh()
+    let (lo, hi) = m.bbox()
+    let sz = hi.sub(lo)
+    let ax = if md == 4 { 2 } else { ax_in % 3 }
+    let l0 = lo.axis(ax)
+    let len = sz.axis(ax)
+    let st = if md == 4 {
+        6
+    } else if steps > 0 {
+        if steps < 2 { 2 } else { steps }
+    } else if md == 2 {
+        8
+    } else {
+        clamp(std.f64.ceil(std.f64.abs(ang) / 12.0), 8.0, 24.0).to_u64()
+    }
+    let longest = 0.0
+    for t in ts {
+        let a = tv[t[0].to_u64()]
+        let b = tv[t[1].to_u64()]
+        let c = tv[t[2].to_u64()]
+        longest = fmax(longest, fmax(a.sub(b).len(), fmax(b.sub(c).len(), c.sub(a).len())))
+    }
+    let n: u64 = 1
+    while n < 16 && longest > fmax(len / st.to_f64(), 1e-4) * 1.15 && ts.len() * n * n * 4 <= 40000 {
+        n *= 2
+        longest = longest * 0.5
+    }
+    let o = deform_grid(m, tv, ts, n, 1e-9 * (lo.len() + hi.len() + 1.0))
+    let c = lo.lerp(hi, 0.5)
+    let span = fmax(len, 1e-6)
+    let g = deg(ang)
+    let ia = (ax + 1) % 3
+    let ja = (ax + 2) % 3
+    let bx = if ax == 2 { 0 } else { 2 }
+    bob.uv.Mesh.hold(mut o)
+    let vi: u64 = 0
+    while vi < o.verts.len() {
+        let p = o.verts[vi]
+        let r = p.sub(c)
+        let u = (p.axis(ax) - l0) / span
+        if md == 0 {
+            if std.f64.abs(g) <= 1e-5 {
+                o.verts[vi] = p
+            } else {
+                let rad = span / g
+                let th = r.axis(ax) / rad
+                let q = rad - r.axis(bx)
+                let p1 = put(p, ax, c.axis(ax) + q * std.f64.sin(th))
+                o.verts[vi] = put(p1, bx, c.axis(bx) + rad - q * std.f64.cos(th))
+            }
+        } else if md < 3 {
+            let s = if md == 1 { std.f64.sin(g * (u - 0.5)) } else { 0.0 }
+            let cs = if md == 1 { std.f64.cos(g * (u - 0.5)) } else { 1.0 }
+            let sc = if md == 1 { 1.0 } else { fmax(1.0 + clamp(k, -0.95, 4.0) * u, 0.05) }
+            let x = r.axis(ia)
+            let y = r.axis(ja)
+            let p1 = put(p, ia, c.axis(ia) + (x * cs - y * s) * sc)
+            o.verts[vi] = put(p1, ja, c.axis(ja) + (x * s + y * cs) * sc)
+        } else {
+            let h0 = lat_h(r, sz, 0)
+            let h1 = lat_h(r, sz, 1)
+            let h2 = lat_h(r, sz, 2)
+            let e0 = c8[0].lerp(c8[1], h0).lerp(c8[2].lerp(c8[3], h0), h1)
+            let e1 = c8[4].lerp(c8[5], h0).lerp(c8[6].lerp(c8[7], h0), h1)
+            o.verts[vi] = e0.lerp(e1, h2)
+        }
+        vi += 1
+    }
+    bob.uv.Mesh.drape(mut o, .None)
+    o.orient()
+    o
+}
+
+/// Sculta's deform("curve"): bend a part along a 3D polyline `path` by `ax`.
+pub fn deform_curve(m: bob.mesh.Mesh, path: Vec<bob.math.V3>, ax_in: u64, steps: u64) -> Result<bob.mesh.Mesh, str> {
+    let cln = Vec.new<bob.math.V3>()
+    let last = bob.math.V3.zero()
+    let pi: u64 = 0
+    while pi < path.len() {
+        let q = path[pi]
+        if cln.is_empty() || q.sub(last).len() > 1e-12 {
+            cln.push(q)
+            last = q
+        }
+        pi += 1
+    }
+    let np = cln.len()
+    if np < 2 {
+        return .Err("deform: curve path needs at least 2 points")
+    }
+    let (tv, ts) = m.tri_mesh()
+    let (lo, hi) = m.bbox()
+    let sz = hi.sub(lo)
+    let ax = ax_in % 3
+    let l0 = lo.axis(ax)
+    let len = sz.axis(ax)
+    let st_cnt = if steps > 0 {
+        if steps < 2 { 2 } else { steps }
+    } else if np < 8 {
+        8
+    } else if np > 24 {
+        24
+    } else {
+        np
+    }
+    let longest = 0.0
+    for t in ts {
+        let a = tv[t[0].to_u64()]
+        let b = tv[t[1].to_u64()]
+        let c = tv[t[2].to_u64()]
+        longest = fmax(longest, fmax(a.sub(b).len(), fmax(b.sub(c).len(), c.sub(a).len())))
+    }
+    let n: u64 = 1
+    while n < 16 && longest > fmax(len / st_cnt.to_f64(), 1e-4) * 1.15 && ts.len() * n * n * 4 <= 40000 {
+        n *= 2
+        longest = longest * 0.5
+    }
+    let o = deform_grid(m, tv, ts, n, 1e-9 * (sz.len() + 1.0))
+    let cum = Vec.new<f64>()
+    cum.push(0.0)
+    let i: u64 = 1
+    while i < np {
+        cum.push(cum[i - 1] + cln[i].sub(cln[i - 1]).len())
+        i += 1
+    }
+    let total = cum[np - 1]
+    if total < 1e-6 {
+        return .Err("deform: curve path has zero length")
+    }
+    let frames = Vec.new<(bob.math.V3, bob.math.V3)>()
+    let t0 = cln[1].sub(cln[0]).norm()
+    let cur_n = if std.f64.abs(t0.z) < 0.9 {
+        t0.cross(bob.math.v3(0.0, 0.0, 1.0)).norm()
+    } else {
+        t0.cross(bob.math.v3(0.0, 1.0, 0.0)).norm()
+    }
+    let cur_b = t0.cross(cur_n).norm()
+    frames.push((cur_n, cur_b))
+    let prev_t = t0
+    i = 1
+    while i < np {
+        let next_t = if i + 1 == np {
+            cln[np - 1].sub(cln[np - 2]).norm()
+        } else {
+            cln[i + 1].sub(cln[i - 1]).norm()
+        }
+        cur_n = bob.mesh.turn(cur_n, prev_t, next_t)
+        cur_b = next_t.cross(cur_n).norm()
+        prev_t = next_t
+        frames.push((cur_n, cur_b))
+        i += 1
+    }
+    let c = lo.lerp(hi, 0.5)
+    let span_t = fmax(len, 1e-6)
+    let b1 = if ax == 0 {
+        bob.math.v3(0.0, 1.0, 0.0)
+    } else if ax == 1 {
+        bob.math.v3(1.0, 0.0, 0.0)
+    } else {
+        bob.math.v3(1.0, 0.0, 0.0)
+    }
+    let b2 = if ax == 0 {
+        bob.math.v3(0.0, 0.0, 1.0)
+    } else if ax == 1 {
+        bob.math.v3(0.0, 0.0, 1.0)
+    } else {
+        bob.math.v3(0.0, 1.0, 0.0)
+    }
+    bob.uv.Mesh.hold(mut o)
+    let vi: u64 = 0
+    while vi < o.verts.len() {
+        let p = o.verts[vi]
+        let rel = p.sub(c)
+        let u = (p.axis(ax) - l0) / span_t
+        let lx = rel.dot(b1)
+        let ly = rel.dot(b2)
+        let target = clamp(u, 0.0, 1.0) * total
+        let idx: u64 = 0
+        while idx + 2 < np && cum[idx + 1] < target {
+            idx += 1
+        }
+        let seg = fmax(cum[idx + 1] - cum[idx], 1e-9)
+        let frac = clamp((target - cum[idx]) / seg, 0.0, 1.0)
+        let pp = cln[idx].lerp(cln[idx + 1], frac)
+        let f0 = frames[idx]
+        let f1 = frames[idx + 1]
+        let nn = f0.0.lerp(f1.0, frac).norm()
+        let nb = f0.1.lerp(f1.1, frac).norm()
+        o.verts[vi] = pp.add(nn.mul(lx)).add(nb.mul(ly))
+        vi += 1
+    }
+    bob.uv.Mesh.drape(mut o, .None)
+    o.orient()
+    .Ok(o)
+}
+
+pub fn mirror(m: bob.mesh.Mesh, axis: u64) -> bob.mesh.Mesh {
+    let s = if axis == 0 {
+        bob.math.v3(-1.0, 1.0, 1.0)
+    } else if axis == 1 {
+        bob.math.v3(1.0, -1.0, 1.0)
+    } else {
+        bob.math.v3(1.0, 1.0, -1.0)
+    }
+    let mm = m.transformed(bob.math.Mat.scale(s))
+    bob.csg.boolean(m, mm, bob.csg.Op.Union)
+}
+
+pub fn array(m: bob.mesh.Mesh, n: u64, step: bob.math.V3) -> bob.mesh.Mesh {
+    let parts = Vec.new<bob.mesh.Mesh>()
+    let i: u64 = 0
+    while i < n {
+        parts.push(m.transformed(bob.math.Mat.translate(step.mul(i.to_f64()))))
+        i += 1
+    }
+    bob.csg.union_all(mut parts)
+}
+
+pub fn radial(m: bob.mesh.Mesh, n: u64, r: f64, axis: u64) -> bob.mesh.Mesh {
+    let parts = Vec.new<bob.mesh.Mesh>()
+    let i: u64 = 0
+    while i < n {
+        let a = 2.0 * PI * i.to_f64() / n.to_f64()
+        let off = bob.math.Mat.translate(if axis == 0 {
+            bob.math.v3(0.0, r, 0.0)
+        } else {
+            bob.math.v3(r, 0.0, 0.0)
+        })
+        let rot = if axis == 0 {
+            bob.math.Mat.rot_x(a)
+        } else if axis == 1 {
+            bob.math.Mat.rot_y(a)
+        } else {
+            bob.math.Mat.rot_z(a)
+        }
+        parts.push(m.transformed(rot.mul(off)))
+        i += 1
+    }
+    bob.csg.union_all(mut parts)
+}
+
+/// Moves the part so that its low side (mode 0), middle or high side (2) along `axis` is at `val`.
+pub fn align(m: bob.mesh.Mesh, axis: u64, mode: u64, val: f64) -> bob.mesh.Mesh {
+    let (lo, hi) = m.bbox()
+    let cur = if mode == 0 {
+        lo.axis(axis)
+    } else if mode == 2 {
+        hi.axis(axis)
+    } else {
+        (lo.axis(axis) + hi.axis(axis)) * 0.5
+    }
+    let d = val - cur
+    let t = if axis == 0 {
+        bob.math.v3(d, 0.0, 0.0)
+    } else if axis == 1 {
+        bob.math.v3(0.0, d, 0.0)
+    } else {
+        bob.math.v3(0.0, 0.0, d)
+    }
+    m.transformed(bob.math.Mat.translate(t))
+}
+
+/// Cross-section of a mesh at height z: total enclosed area and loop count.
+pub fn section(m: bob.mesh.Mesh, z: f64) -> (f64, u64) {
+    let (vs, ts) = m.tri_mesh()
+    let segs = Vec.new<(bob.math.V3, bob.math.V3)>()
+    for t in ts {
+        let p0 = vs[t[0].to_u64()]
+        let p1 = vs[t[1].to_u64()]
+        let p2 = vs[t[2].to_u64()]
+        let pts = Vec.new<bob.math.V3>()
+        let i: u64 = 0
+        while i < 3 {
+            let a = if i == 0 { p0 } else if i == 1 { p1 } else { p2 }
+            let b = if i == 0 { p1 } else if i == 1 { p2 } else { p0 }
+            if (a.z - z) * (b.z - z) < 0.0 {
+                let s = (z - a.z) / (b.z - a.z)
+                pts.push(a.lerp(b, s))
+            }
+            i += 1
+        }
+        if pts.len() == 2 {
+            let n = p1.sub(p0).cross(p2.sub(p0))
+            let d = pts[1].sub(pts[0])
+            if d.cross(bob.math.v3(0.0, 0.0, 1.0)).dot(n) >= 0.0 {
+                segs.push((pts[0], pts[1]))
+            } else {
+                segs.push((pts[1], pts[0]))
+            }
+        }
+    }
+    let area = 0.0
+    for s in segs {
+        area += s.0.x * s.1.y - s.1.x * s.0.y
+    }
+    let parent = Vec.new<u64>()
+    let i: u64 = 0
+    while i < segs.len() {
+        parent.push(i)
+        i += 1
+    }
+    let i2: u64 = 0
+    while i2 < segs.len() {
+        let j = i2 + 1
+        while j < segs.len() {
+            let a = segs[i2]
+            let b = segs[j]
+            if a.0.sub(b.0).len() < 1e-7 || a.0.sub(b.1).len() < 1e-7 || a.1.sub(b.0).len() < 1e-7 || a.1.sub(b.1).len() < 1e-7 {
+                let ri = root(parent, i2)
+                let rj = root(parent, j)
+                if ri != rj {
+                    parent[ri] = rj
+                }
+            }
+            j += 1
+        }
+        i2 += 1
+    }
+    let loops: u64 = 0
+    let i3: u64 = 0
+    while i3 < segs.len() {
+        if root(parent, i3) == i3 {
+            loops += 1
+        }
+        i3 += 1
+    }
+    (std.f64.abs(area * 0.5), loops)
+}
+
+fn root(p: [u64], x_in: u64) -> u64 {
+    let x = x_in
+    while p[x] != x {
+        x = p[x]
+    }
+    x
+}
+
+fn project(p: bob.math.V3, u: u64, v: u64, axis: u64) -> bob.math.V3 {
+    bob.math.v3(p.axis(u), p.axis(v), p.axis(axis))
+}
+
+/// Rasterize the oriented triangles along one grid axis.
+fn voxel_sweep(tris: Vec<(bob.math.V3, bob.math.V3, bob.math.V3)>, dims: [u64; 3], step: [u64; 3], axis: u64, mut votes: Vec<u8>, mut dist: Vec<f64>) -> bool {
+    let simple = true
+    let u = (axis + 1) % 3
+    let v = (axis + 2) % 3
+    let du = step[u]
+    let dv = step[v]
+    let dw = step[axis]
+    let delta = filled_i32(votes.len(), 0)
+    for tr in tris {
+        let a = project(tr.0, u, v, axis)
+        let b = project(tr.1, u, v, axis)
+        let c = project(tr.2, u, v, axis)
+        let ab = b.sub(a)
+        let ac = c.sub(a)
+        let det = ab.x * ac.y - ab.y * ac.x
+        if std.f64.abs(det) < 1e-15 { continue }
+        let lo = a.min(b).min(c)
+        let hi = a.max(b).max(c)
+        let j = std.f64.ceil(lo.y).to_u64()
+        while j <= hi.y.to_u64() {
+            let i = std.f64.ceil(lo.x).to_u64()
+            while i <= hi.x.to_u64() {
+                let x = i.to_f64() - a.x
+                let y = j.to_f64() - a.y
+                let s = (x * ac.y - y * ac.x) / det
+                let t = (y * ab.x - x * ab.y) / det
+                if s >= 0.0 && t >= 0.0 && s + t <= 1.0 {
+                    let w = a.z + s * ab.z + t * ac.z
+                    let k = std.f64.floor(w).to_u64()
+                    let p = i * du + j * dv + k * dw
+                    let q = p + dw
+                    let d = w - k.to_f64()
+                    dist[p] = fmin(dist[p], d)
+                    dist[q] = fmin(dist[q], 1.0 - d)
+                    delta[q] = delta[q] + if det < 0.0 { 1 } else { -1 }
+                }
+                i += 1
+            }
+            j += 1
+        }
+    }
+    let j: u64 = 0
+    while j < dims[v] {
+        let i: u64 = 0
+        while i < dims[u] {
+            let p = i * du + j * dv
+            let winding: i32 = 0
+            let k: u64 = 0
+            while k < dims[axis] {
+                winding = winding + delta[p]
+                if winding > 1 || winding < -1 { simple = false }
+                if winding != 0 && k > 0 && k + 1 < dims[axis] {
+                    votes[p] = votes[p] + 1
+                }
+                p = p + dw
+                k += 1
+            }
+            if winding != 0 { simple = false }
+            i += 1
+        }
+        j += 1
+    }
+    simple
+}
+
+fn uniform_cell(p: u64, step: [u64; 3], votes: [u8]) -> bool {
+    let high = p + step[0] + step[1] + step[2]
+    let on = votes[p] >= 2
+    let ds = [0u64, step[0], step[1], step[2]]
+    let idx: u64 = 0
+    while idx < 4 {
+        let d = ds[idx]
+        if (votes[p + d] >= 2) != on || (votes[high - d] >= 2) != on {
+            return false
+        }
+        idx += 1
+    }
+    true
+}
+
+fn separate_cells(step: [u64; 3], mut votes: Vec<u8>, dist: [f64]) -> bool {
+    let end = votes.len() - step[0] - step[1] - step[2]
+    let pass: u64 = 0
+    while pass < 8 {
+        let changed = false
+        let p: u64 = 0
+        while p < end {
+            if uniform_cell(p, step, votes) {
+                p += 1
+                continue
+            }
+            let k: u64 = 0
+            while k < 3 {
+                let a = p + step[k]
+                let b = p + step[(k + 1) % 3]
+                let c = a + step[(k + 1) % 3]
+                let on = votes[p] >= 2
+                if on == (votes[c] >= 2) && on != (votes[a] >= 2) && on != (votes[b] >= 2) {
+                    let i = if on { a } else { p }
+                    let j = if on { b } else { c }
+                    let tgt = if dist[i] < dist[j] { i } else { j }
+                    votes[tgt] = 3
+                    changed = true
+                }
+                k += 1
+            }
+            let high = p + step[0] + step[1] + step[2]
+            let n: u64 = 0
+            let nearest = p
+            let best = 2.0
+            let same = true
+            let ds = [0u64, step[0], step[1], step[2]]
+            let idx: u64 = 0
+            while idx < 4 && same {
+                let d = ds[idx]
+                let a = p + d
+                let b = high - d
+                if (votes[a] >= 2) != (votes[b] >= 2) {
+                    same = false
+                } else if votes[a] >= 2 {
+                    n += 1
+                } else {
+                    if dist[a] < best {
+                        best = dist[a]
+                        nearest = a
+                    }
+                    if dist[b] < best {
+                        best = dist[b]
+                        nearest = b
+                    }
+                }
+                idx += 1
+            }
+            if same && (n == 1 || n == 3) {
+                votes[nearest] = 3
+                changed = true
+            }
+            p += 1
+        }
+        if !changed { return true }
+        pass += 1
+    }
+    false
+}
+
+fn grid_point(x: u64, y: u64, z: u64) -> bob.math.V3 {
+    bob.math.v3(x.to_f64(), y.to_f64(), z.to_f64())
+}
+
+/// One vertex at the mean of the crossings in each mixed cell.
+fn surface_net(dims: [u64; 3], step: [u64; 3], votes: [u8], dist: [f64]) -> bob.mesh.Mesh {
+    let out = bob.mesh.Mesh.new()
+    let window = step[2] * 2
+    let ids = filled_u32(window, 0)
+    let p: u64 = 0
+    let end = votes.len() - step[0] - step[1] - step[2]
+    let unit = [bob.math.v3(1.0, 0.0, 0.0), bob.math.v3(0.0, 1.0, 0.0), bob.math.v3(0.0, 0.0, 1.0)]
+    while p < end {
+        if uniform_cell(p, step, votes) {
+            p += 1
+            continue
+        }
+        let x = p % dims[0]
+        let y = (p / dims[0]) % dims[1]
+        let z = p / step[2]
+        let sum = bob.math.V3.zero()
+        let n: u64 = 0
+        let id = out.verts.len().to_u32()
+        let edge: u64 = 0
+        while edge < 12 {
+            let axis = edge / 4
+            let corner = edge % 4
+            edge += 1
+            let b = (axis + 1) % 3
+            let c = (axis + 2) % 3
+            let db = step[b]
+            let dc = step[c]
+            let offs = [0u64, db, dc, db + dc]
+            let off = offs[corner]
+            let i = p + off
+            let j = i + step[axis]
+            let inside = votes[i] >= 2
+            if inside == (votes[j] >= 2) { continue }
+            let tt = clamp(dist[i] / (dist[i] + dist[j]), 0.2, 0.8)
+            let pt = unit[axis].mul(tt)
+            if corner == 1 || corner == 3 { pt = pt.add(unit[b]) }
+            if corner >= 2 { pt = pt.add(unit[c]) }
+            sum = sum.add(pt)
+            n += 1
+            if corner == 0 {
+                let r = ids[(p - db - dc) % window]
+                let s = ids[(p - dc) % window]
+                let t2 = ids[(p - db) % window]
+                if inside { out.quad(r, s, id, t2) } else { out.quad(t2, id, s, r) }
+            }
+        }
+        ids[p % window] = out.add_vert(grid_point(x, y, z).add(sum.mul(1.0 / n.to_f64())))
+        p += 1
+    }
+    out
+}
+
+fn remesh_grid(p: bob.math.V3, lo: bob.math.V3, span: bob.math.V3, h: f64, shift: bob.math.V3) -> bob.math.V3 {
+    p.sub(lo).sub(span.mul(0.5)).mul(1.0 / h).add(shift)
+}
+
+/// Surface Nets in voxel coordinates. Cap the longest axis at 128 samples.
+pub fn remesh(m: bob.mesh.Mesh, size: f64, mut warn: Vec<str>) -> Result<bob.mesh.Mesh, str> {
+    let (lo, hi) = m.bbox()
+    let span = hi.sub(lo)
+    let diag = span.len()
+    if !std.f64.is_finite(size) || size < 0.0 { return .Err("remesh: voxel_size must be finite and nonnegative") }
+    if !std.f64.is_finite(diag) || diag <= 0.0 || m.faces.is_empty() { return .Err("remesh: needs a nonempty part") }
+    let h = if size == 0.0 { diag / 28.0 } else { fmax(size, span.max_comp() / 128.0) }
+    if !std.f64.is_finite(1.0 / h) || h > diag { return .Err("remesh: voxel size out of range") }
+    let dims = [
+        fmax(1.0, std.f64.floor(span.x / h + 0.499999999)).to_u64() + 4,
+        fmax(1.0, std.f64.floor(span.y / h + 0.499999999)).to_u64() + 4,
+        fmax(1.0, std.f64.floor(span.z / h + 0.499999999)).to_u64() + 4,
+    ]
+    let step = [1u64, dims[0], dims[0] * dims[1]]
+    let n = step[2] * dims[2]
+    let votes = filled_u8(n, 0)
+    let distf = Vec.new<f64>()
+    for i in 0..n { distf.push(1.0) }
+    let center = lo.add(span.mul(0.5))
+    let origin = grid_point(dims[0], dims[1], dims[2]).sub(bob.math.V3.splat(1.0)).mul(0.5)
+    let shift = origin.add(bob.math.v3(1.13e-8, 2.79e-8, 3.71e-8))
+    let tris = bob.csg.tri_list(m)
+    let closed0 = bob.mesh.is_watertight(m) || bob.csg.cap_openings(m, mut tris)
+    for ti in 0..tris.len() {
+        let t = tris[ti]
+        tris[ti] = (remesh_grid(t.0, lo, span, h, shift), remesh_grid(t.1, lo, span, h, shift), remesh_grid(t.2, lo, span, h, shift))
+    }
+    let simple = true
+    let a: u64 = 0
+    while a < 3 {
+        if !voxel_sweep(tris, dims, step, a, mut votes, mut distf) { simple = false }
+        a += 1
+    }
+    if !separate_cells(step, mut votes, distf) {
+        return .Err("remesh: ambiguous cells, try a smaller voxel_size")
+    }
+    let thin = closed0 && !sampled(tris, step, votes)
+    let out = surface_net(dims, step, votes, distf)
+    if out.faces.is_empty() || !bob.mesh.is_watertight(out) {
+        return .Err("remesh: no closed surface at this voxel_size, try a smaller voxel_size")
+    }
+    let vi: u64 = 0
+    while vi < out.verts.len() {
+        out.verts[vi] = out.verts[vi].sub(shift)
+        vi += 1
+    }
+    if simple && closed0 {
+        let target0 = 0.0
+        for t in tris {
+            target0 += t.0.sub(shift).dot(t.1.sub(shift).cross(t.2.sub(shift)))
+        }
+        let target = std.f64.abs(target0) / 6.0
+        let normals = filled_v3(out.verts.len(), bob.math.V3.zero())
+        for f in out.faces {
+            let unit = out.face_normal(f)
+            for i in f {
+                let idx = i.to_u64()
+                normals[idx] = normals[idx].add(unit)
+            }
+        }
+        let budget: f64 = 0.45
+        let iter: u64 = 0
+        while iter < 4 && budget > 1e-7 {
+            let (vs, ts) = out.tri_mesh()
+            let volume = bob.mesh.tri_volume(vs, ts)
+            if iter == 0 && volume > target * 2.0 { thin = true }
+            let delta = clamp((target - volume) / bob.mesh.tri_area(vs, ts), -budget, budget)
+            if std.f64.abs(delta) < 1e-7 { break }
+            let i: u64 = 0
+            while i < out.verts.len() {
+                out.verts[i] = out.verts[i].add(normals[i].norm().mul(delta))
+                i += 1
+            }
+            budget = budget - std.f64.abs(delta)
+            iter += 1
+        }
+    }
+    out.look_of(m)
+    let vi2: u64 = 0
+    while vi2 < out.verts.len() {
+        out.verts[vi2] = out.verts[vi2].mul(h).add(center)
+        vi2 += 1
+    }
+    let fine = size > 0.0 && size < h
+    if fine {
+        warn.push("remesh: voxel_size is too fine, 1/128 of the part is used")
+    }
+    if thin {
+        warn.push("remesh: what is thinner than a voxel is lost or swollen")
+    }
+    .Ok(out)
+}
+
+/// Whether each triangle has a sample inside the solid within two voxels of its second corner.
+fn sampled(tris: Vec<(bob.math.V3, bob.math.V3, bob.math.V3)>, step: [u64; 3], votes: [u8]) -> bool {
+    for t in tris {
+        let i: u64 = 0
+        loop {
+            let q = t.1.add(grid_point(i % 5, (i / 5) % 5, i / 25)).sub(bob.math.V3.splat(1.5))
+            let at = q.x.to_u64() + q.y.to_u64() * step[1] + q.z.to_u64() * step[2]
+            if at < votes.len() && votes[at] > 1 {
+                break
+            }
+            i += 1
+            if i == 125 {
+                return false
+            }
+        }
+    }
+    true
+}

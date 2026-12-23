@@ -1,0 +1,7 @@
+OK [58775.19ms] parts=4
+- metal: F=2048 WT=ok vol=0.5215 bbox=[-2.15,-0.5,0]..[-1.15,0.5,1]
+- plastic: F=2048 WT=ok vol=0.5215 bbox=[-1.05,-0.5,0]..[-0.05,0.5,1]
+- glass: F=2048 WT=ok vol=0.5215 bbox=[0.05,-0.5,0]..[1.05,0.5,1]
+- gold: F=2048 WT=ok vol=0.5215 bbox=[1.15,-0.5,0]..[2.15,0.5,1]
+render 640x360 spp=64 bounces=8 tris=15872 lights=2 threads=10 bvh=24.2ms trace=55760.5ms denoise=2657.1ms
+wrote demos/ref/material_spheres.png

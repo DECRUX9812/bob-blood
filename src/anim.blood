@@ -1,0 +1,440 @@
+// Animation: easing, paths, ready-made cycles for skeletons, and the motion of a mesh between frames.
+// Port of reference/bob-src/src/anim.rt.
+namespace bob.anim
+
+fn vf(x: f64, y: f64, z: f64) -> bob.math.V3 {
+    bob.math.V3 { x: x, y: y, z: z }
+}
+
+fn v3(x: f64, y: f64, z: f64) -> bob.math.V3 {
+    bob.math.V3 { x: x, y: y, z: z }
+}
+
+fn qturn(q: bob.rig.Quat, p: bob.math.V3) -> bob.math.V3 {
+    q.turn(p)
+}
+
+/// How far a change has come after the part `x` (0..1) of its time, by the name of its easing.
+pub fn shape(name: str, x0: f64) -> Option<f64> {
+    let x = bob.math.clamp(x0, 0.0, 1.0)
+    let y = 1.0 - x
+    if name == "smooth" {
+        return .Some(x * x * (3.0 - x * 2.0))
+    }
+    if name == "linear" {
+        return .Some(x)
+    }
+    if name == "hold" {
+        return .Some(std.f64.floor(x))
+    }
+    if name == "in" {
+        return .Some(x * x)
+    }
+    if name == "out" {
+        return .Some(1.0 - y * y)
+    }
+    if name == "spring" {
+        // Swings past the end twice.
+        return .Some(1.0 - y * y * y * std.f64.cos(x * 14.0))
+    }
+    if name == "bounce" {
+        // Falls, then three lower hops: the least of four parabolas (Penner's bounce).
+        let b = 1.0
+        let i = 0u64
+        while i < 4 {
+            let cs: [f64; 4] = [0.0, 1.5, 2.25, 2.625]
+            let hs: [f64; 4] = [0.0, 0.75, 0.9375, 0.984375]
+            let d = x * 2.75 - cs[i]
+            b = std.f64.min(b, d * d + hs[i])
+            i += 1
+        }
+        return .Some(b)
+    }
+    .None
+}
+
+/// A turn and the shift after it: a `(Quat, V3)` pair (Rattle's `Place`), where something that rests at
+/// the origin and faces -y is.
+/// `p`, which moves with something at `f`.
+pub fn placed(f: (bob.rig.Quat, bob.math.V3), p: bob.math.V3) -> bob.math.V3 {
+    qturn(f.0, p).add(f.1)
+}
+
+/// A curve through points, and how far along it each point is. One that ends where it starts goes round.
+pub struct Path {
+    /// Points with the way to them.
+    p: Vec<(bob.math.V3, f64)>,
+    pub len: f64,
+    pub closed: bool,
+}
+
+/// None if the points are not two apart. Without points the way goes straight to the front.
+pub fn Path.new(points: Vec<bob.math.V3>) -> Option<Path> {
+    if points.is_empty() {
+        return .Some(Path { p: Vec.new(), len: 0.0, closed: false })
+    }
+    let c0 = points.clone()
+    let closed = c0.len() > 3 && c0[0].sub(c0[c0.len() - 1]).len() < 1e-6
+    if closed {
+        c0.truncate(c0.len() - 1)
+    }
+    let c = bob.mesh.spline(c0, 16, closed)
+    if closed {
+        c.push(points[0])
+    }
+    let p: Vec<(bob.math.V3, f64)> = Vec.new()
+    let len = 0.0
+    let lastq = vf(0.0, 0.0, 0.0)
+    for q in c {
+        let d = if p.is_empty() { 1.0 } else { q.sub(lastq).len() }
+        if d > 0.0 {
+            len = if p.is_empty() { 0.0 } else { len + d }
+            p.push((q, len))
+            lastq = q
+        }
+    }
+    if p.len() > 1 && std.f64.is_finite(len) {
+        .Some(Path { p: p, len: len, closed: closed })
+    } else {
+        .None
+    }
+}
+
+/// The point `d` along. Past an open end the path runs straight on.
+pub fn Path.point(path: Path, d0: f64) -> bob.math.V3 {
+    let d = if path.closed { d0 - std.f64.floor(d0 / path.len) * path.len } else { d0 }
+    let lo: u64 = 0
+    let hi: u64 = path.p.len() - 1
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if path.p[mid].1 <= d {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    let a = path.p[lo]
+    let b = path.p[hi]
+    a.0.lerp(b.0, (d - a.1) / (b.1 - a.1))
+}
+
+/// The direction at `d`, over a hundredth of the path: degrees up and degrees around, from -y.
+fn heading(path: Path, d: f64) -> (f64, f64) {
+    let h = path.len * 0.005
+    let v = path.point(d + h).sub(path.point(d - h)).norm()
+    (bob.math.clamp(v.z, -1.0, 1.0).asin() * 180.0 / bob.math.PI, std.f64.atan2(v.x, 0.0 - v.y) * 180.0 / bob.math.PI)
+}
+
+/// The place at `d`, facing along the path and leaning into its turns as at `bank` metres a
+/// second. What stands on the path (`level`) does not tilt with it.
+pub fn Path.place(path: Path, d: f64, bank: f64, level: bool) -> (bob.rig.Quat, bob.math.V3) {
+    if path.p.is_empty() {
+        return (bob.rig.Quat.one(), vf(0.0, 0.0 - d, 0.0))
+    }
+    let hd = heading(path, d)
+    let up = hd.0
+    let turn = hd.1
+    let h = path.len * 0.02
+    let bend = wrapped(heading(path, d + h).1 - heading(path, d - h).1) * bob.math.PI / 180.0 / (h * 2.0)
+    let lean = std.f64.atan(bank * bank * bend / 9.81) * 180.0 / bob.math.PI
+    let pitch = if level { 0.0 } else { 0.0 - up }
+    let q = bob.rig.Quat.euler(vf(pitch, 0.0, turn)).mul(bob.rig.Quat.euler(vf(0.0, lean, 0.0)))
+    (q, path.point(d))
+}
+
+/// An angle in degrees, brought to -180..180.
+fn wrapped(a: f64) -> f64 {
+    a - std.f64.round(a / 360.0) * 360.0
+}
+
+/// The ready-made motions: how long each takes in seconds, and the ground it covers by the length of a
+/// leg, or the wingspan. Those from `ONCE` on do not repeat.
+pub const MOVES: [(str, f64, f64); 9] = [
+    ("walk", 1.1, 1.25),
+    ("run", 0.7, 2.4),
+    ("idle", 4.0, 0.0),
+    ("flap", 0.5, 2.5),
+    ("glide", 2.0, 5.0),
+    ("jump", 1.3, 0.0),
+    ("turn", 1.0, 0.0),
+    ("wave", 2.0, 0.0),
+    ("attack", 1.0, 0.0),
+]
+pub const ONCE: u64 = 5
+
+/// Which motion a name like `walk` or `walk_loop` is.
+pub fn kind_of(w: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < 9 {
+        let m = MOVES[i]
+        if w.starts_with(m.0) {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Moves the whole skeleton to `f`.
+pub fn moved(mut r: bob.rig.Rig, f: (bob.rig.Quat, bob.math.V3)) {
+    for b in mut r.bones {
+        if b.up == bob.rig.ROOT {
+            b.mv = placed(f, b.head.add(b.mv)).sub(b.head)
+            b.q = f.0.mul(b.q)
+        }
+    }
+    let _ = r.settle()
+}
+
+// The motions are in anim.txt, in Bob's language: _NAME() gives [pose, turn, foot, ...] of the skeleton _r after
+// _n cycles, _s how large, _L the length of its legs or its wingspan. A foot is [height, heel up, turn,
+// way forward], lengths by _L, and stands where that puts it. Timing and angles are those of adults
+// (Perry, Gait Analysis; Novacheck, The biomechanics of running).
+
+/// Puts foot `k` of a skeleton with 2 or 4 down at the place `f`, as _ft in anim.txt gives it.
+pub fn stand(mut r: bob.rig.Rig, k: u64, four: bool, angles: [f64; 3], size: f64, f: (bob.rig.Quat, bob.math.V3)) {
+    let up = angles[0]
+    let tip = angles[1]
+    let yaw = angles[2]
+    let zero = 0.0
+    let fnames = ["foot_l", "foot_r", "hand_l", "hand_r"]
+    let found = r.find(fnames[k % 4], false)
+    let .Some(i) = found else { return }
+    // The foot rolls over the heel as it lands and over the ball as it leaves.
+    let b = r.bones[i]
+    let back = if tip < zero { (b.tail.y - b.head.y) * 0.4 } else { b.head.y - b.tail.y }
+    let s = std.f64.sin(bob.math.deg(tip))
+    let c = std.f64.cos(bob.math.deg(tip))
+    let to = vf(b.head.x, b.head.y + back * c - b.head.z * s - back, back * s + b.head.z * c + up * size)
+    let q = f.0.mul(bob.rig.Quat.euler(vf(zero, zero, yaw)))
+    let d = q.turn(vf(0.0, -1.0, 0.0))
+    let pole = if four {
+        bob.math.V3.splat(std.f64.INFINITY)
+    } else {
+        q.turn(vf(b.head.x * 0.9 / size, -1.0, zero))
+    }
+    let _ = r.reach(i, [q.turn(to).add(f.1), pole, vf(tip, zero, std.f64.atan2(d.x, 0.0 - d.y) * 180.0 / bob.math.PI)])
+    // The toes stay on the ground while the heel is up.
+    let tnames = ["toes_l", "toes_r", "", ""]
+    let tfound = r.find(tnames[k % 4], false)
+    if tfound is .Some(j) {
+        let bq = r.bones[j].q
+        let fold = if up > zero { -0.5 } else { -1.0 }
+        let ang = bob.math.fmax(tip, zero) * fold
+        r.bones[j].q = bq.mul(bob.rig.Quat.euler(vf(ang, zero, zero)))
+    }
+    let _ = r.settle()
+}
+
+/// How bones swing after the body: `hz` times a second, losing the part `damp` of what would just stop
+/// them, with `sag` the place where they come to rest. Bones to avoid are `radius` thick.
+@derive(Copy)
+pub struct Spring {
+    pub hz: f64,
+    pub damp: f64,
+    pub sag: bob.math.V3,
+    pub radius: f64,
+    /// The bones bend less than this angle, in radians.
+    pub bend: f64,
+    /// Whether the bones shift rather than turn.
+    pub slide: bool,
+}
+
+/// The end of a bone: whether it swings (1) or is one to avoid (2), where the pose had it, how far off
+/// that it is, its speed, and that of the pose.
+@derive(Copy)
+pub struct Tip {
+    pub does: u64,
+    pub was: bob.math.V3,
+    pub off: bob.math.V3,
+    pub v: bob.math.V3,
+    pub pace: bob.math.V3,
+}
+
+/// The swing that the statement at `line` gives the bones of a skeleton in a clip, after `step` steps.
+pub struct Swing {
+    pub line: u64,
+    pub clip: u64,
+    pub step: u64,
+    pub b: Vec<Tip>,
+}
+
+/// Moves the ends of the chosen bones and of all after them on by `h` seconds, to the pose `r`.
+/// With `jump` the pose is the one a loop starts over with, and goes on as fast as before.
+pub fn Spring.swing(s: Spring, mut r: bob.rig.Rig, mut sw: Swing, h: f64, jump: bool, last: bool) {
+    // Exact for a spring whose rest moves evenly, so no stiffness makes it blow up.
+    let w = s.hz * 2.0 * bob.math.PI
+    let a = s.damp * w
+    let wd = w * std.f64.sqrt(1.0 - s.damp * s.damp)
+    let e = std.f64.exp(-a * h)
+    let c = std.f64.cos(wd * h)
+    let n = std.f64.sin(wd * h)
+    let i: u64 = 0
+    while i < r.bones.len() {
+        let tip = sw.b[i]
+        let up = r.bones[i].up
+        if tip.does != 1 {
+            if up == bob.rig.ROOT {
+                i += 1
+                continue
+            }
+            if sw.b[up].does != 1 {
+                i += 1
+                continue
+            }
+            sw.b[i].does = 1
+            tip.does = 1
+        }
+        let head = r.posed(i, 0.0)
+        let to = r.posed(i, 1.0)
+        if sw.step > 0 && !jump && h > 0.0 {
+            tip.pace = to.sub(tip.was).mul(1.0 / h)
+        }
+        // The first step starts in the motion that is under way.
+        let v = if sw.step == 1 { vf(0.0, 0.0, 0.0) } else { tip.v.sub(tip.pace) }
+        let y = tip.off.sub(s.sag)
+        let q = v.add(y.mul(a)).mul(1.0 / wd)
+        let y1 = y.mul(c).add(q.mul(n)).mul(e)
+        tip.v = q.mul(c).sub(y.mul(n)).mul(e * wd).sub(y1.mul(a)).add(tip.pace)
+        let x = to.add(y1).add(s.sag)
+        let o: u64 = 0
+        while o < sw.b.len() {
+            if sw.b[o].does == 2 {
+                // Out of a capsule around the bone.
+                let po = r.posed(o, 0.0)
+                let lo = r.posed(o, 1.0).sub(po)
+                let near = po.add(lo.mul(bob.math.clamp(x.sub(po).dot(lo) / lo.len2(), 0.0, 1.0)))
+                let dd = x.sub(near)
+                if dd.len() < s.radius {
+                    x = near.add(dd.norm().mul(s.radius))
+                }
+            }
+            o += 1
+        }
+        if !s.slide {
+            x = head.add(x.sub(head).norm().mul(to.sub(head).len()))
+        }
+        tip.was = to
+        tip.off = x.sub(to)
+        if !last {
+            sw.b[i] = tip
+        }
+        if !s.slide {
+            // The spring goes on freely; what shows of it nears the limit softly.
+            let nv = to.sub(head).norm()
+            let dv = x.sub(head).norm()
+            let side = dv.sub(nv.mul(dv.dot(nv)))
+            let f = std.f64.atan2(side.len(), dv.dot(nv))
+            let f1 = f / std.f64.sqrt(1.0 + (f / s.bend) * (f / s.bend))
+            x = head.add(nv.mul(std.f64.cos(f1)).add(side.norm().mul(std.f64.sin(f1))).mul(to.sub(head).len()))
+        }
+        r.aim(i, x, s.slide)
+        let _ = r.settle()
+        i += 1
+    }
+    sw.step = if last { sw.step } else { sw.step + 1 }
+}
+
+/// How something is moved from where it rests: scaled along its axes, turned, then shifted.
+@derive(Copy)
+pub struct Moved {
+    pub q: bob.rig.Quat,
+    pub s: bob.math.V3,
+    pub by: bob.math.V3,
+}
+
+/// The place in `rest` of the point farthest from `a` (`k` 0), from the line through it along `e` (1) or
+/// from the plane through it across `e` (2), and how far that is.
+fn farthest(rest: Vec<bob.math.V3>, a: bob.math.V3, k: u64, e: bob.math.V3) -> (u64, f64) {
+    let most: (u64, f64) = (0u64, 0.0)
+    let i: u64 = 0
+    while i < rest.len() {
+        let d = rest[i].sub(a)
+        let w = if k == 0 {
+            d.len()
+        } else if k == 1 {
+            d.cross(e).len()
+        } else {
+            std.f64.abs(d.dot(e))
+        }
+        if w > most.1 * 1.000001 {
+            most = (i, w)
+        }
+        i += 1
+    }
+    most
+}
+
+/// x f0 + y f1 + z f2, for the numbers of f by columns.
+fn mixed(f: [bob.math.V3; 3], x: f64, y: f64, z: f64) -> bob.math.V3 {
+    f[0].mul(x).add(f[1].mul(y)).add(f[2].mul(z))
+}
+
+/// How `now` is `rest` moved without a change of shape, if it is.
+pub fn motion(rest: Vec<bob.math.V3>, now: Vec<bob.math.V3>) -> Option<Moved> {
+    if rest.is_empty() || now.is_empty() {
+        return .None
+    }
+    let a = rest[0]
+    let fa = now[0]
+    if rest.len() != now.len() {
+        return .None
+    }
+    // Three points as far from the first, from the line and from the plane of those before as can be.
+    let fi = farthest(rest, a, 0, a)
+    let i = fi.0
+    let size = fi.1
+    let c = rest[i].sub(a)
+    let fj = farthest(rest, a, 1, c.norm())
+    let j = fj.0
+    let far = fj.1
+    let e1 = rest[j].sub(a)
+    let normal = c.cross(e1)
+    let fk = farthest(rest, a, 2, normal.norm())
+    let k = fk.0
+    let deep = fk.1
+    let f0 = now[i].sub(fa)
+    let f1 = now[j].sub(fa)
+    let f2 = now[k].sub(fa)
+    let e2 = rest[k].sub(a)
+    if !(far > size * 1e-6) {
+        return .None
+    }
+    if !(deep > size * 1e-6) {
+        // A flat part: its normal, as long as it grew, stands in for the fourth point.
+        e2 = normal
+        f2 = f0.cross(f1).mul(size / f0.len())
+    }
+    // The matrix that takes each point to where it is now, by columns.
+    let vol = 1.0 / e2.dot(normal)
+    let g0 = e1.cross(e2).mul(vol)
+    let g1 = e2.cross(c).mul(vol)
+    let g2 = normal.mul(vol)
+    let f = [f0, f1, f2]
+    let x = mixed(f, g0.x, g1.x, g2.x)
+    let y = mixed(f, g0.y, g1.y, g2.y)
+    let z = mixed(f, g0.z, g1.z, g2.z)
+    let s = v3(x.len(), y.len(), z.len())
+    if x.cross(y).dot(z) < 0.0 {
+        s.z = 0.0 - s.z
+    }
+    let q4 = bob.export.quat_of(x.mul(1.0 / s.x), y.mul(1.0 / s.y), z.mul(1.0 / s.z))
+    let q = bob.rig.Quat { w: q4[3], v: v3(q4[0], q4[1], q4[2]) }
+    let m = Moved { q: q, s: s, by: fa.sub(qturn(q, a.hadamard(s))) }
+    let idx: u64 = 0
+    while idx < rest.len() {
+        if !(m.of(rest[idx]).sub(now[idx]).len() <= f0.len() * 1e-5) {
+            return .None
+        }
+        idx += 1
+    }
+    .Some(m)
+}
+
+pub fn Moved.same(m: Moved, o: Moved) -> bool {
+    m.q.w == o.q.w && m.q.v.x == o.q.v.x && m.q.v.y == o.q.v.y && m.q.v.z == o.q.v.z && m.s.x == o.s.x && m.s.y == o.s.y && m.s.z == o.s.z && m.by.x == o.by.x && m.by.y == o.by.y && m.by.z == o.by.z
+}
+
+pub fn Moved.of(m: Moved, p: bob.math.V3) -> bob.math.V3 {
+    qturn(m.q, p.hadamard(m.s)).add(m.by)
+}

@@ -1,0 +1,4 @@
+OK [49974.74ms] parts=1
+- towers: F=60 WT=ok pieces=10 vol=103684 bbox=[-51,-7,0]..[51,31,90]
+render 640x400 spp=64 bounces=6 tris=120 lights=0 threads=10 bvh=0.2ms trace=44722.9ms denoise=2148.9ms
+wrote demos/ref/night_skyline.png

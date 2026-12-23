@@ -1,0 +1,35 @@
+OK [125687.13ms] parts=9
+- checker: F=2048 WT=ok vol=0.3091 bbox=[-1.52,0.68,0]..[-0.68,1.52,0.84]
+- noise: F=2048 WT=ok vol=0.3091 bbox=[-0.42,0.68,0]..[0.42,1.52,0.84]
+- marble: F=2048 WT=ok vol=0.3091 bbox=[0.68,0.68,0]..[1.52,1.52,0.84]
+- wood: F=2048 WT=ok vol=0.3091 bbox=[-1.52,-0.42,0]..[-0.68,0.42,0.84]
+- gradient: F=2048 WT=ok vol=0.3091 bbox=[-0.42,-0.42,0]..[0.42,0.42,0.84]
+- brick: F=2048 WT=ok vol=0.3091 bbox=[0.68,-0.42,0]..[1.52,0.42,0.84]
+- voronoi: F=2048 WT=ok vol=0.3091 bbox=[-1.52,-1.52,0]..[-0.68,-0.68,0.84]
+- wave: F=2048 WT=ok vol=0.3091 bbox=[-0.42,-1.52,0]..[0.42,-0.68,0.84]
+- stripes: F=2048 WT=ok vol=0.3091 bbox=[0.68,-1.52,0]..[1.52,-0.68,0.84]
+render 640x480 spp=128 bounces=6 tris=35712 lights=2 threads=4 bvh=125.4ms trace=123119.7ms denoise=2283.8ms
+wrote demos/out/shader_showcase.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/shader_showcase.png reference/bob-src/examples/shader_showcase.pipe"
+	User time (seconds): 122.14
+	System time (seconds): 0.34
+	Percent of CPU this job got: 97%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:05.70
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 34920
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 8301
+	Voluntary context switches: 5
+	Involuntary context switches: 22218
+	Swaps: 0
+	File system inputs: 8
+	File system outputs: 488
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

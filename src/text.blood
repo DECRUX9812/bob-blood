@@ -1,0 +1,514 @@
+namespace bob.text
+
+// Building strings piece by piece, and the small text helpers Bob uses.
+//
+// The Rattle original used the `cat!`/`put!` macros and a `Piece` trait; in Blood these are
+// ordinary functions: `put_str`, `put_u64`, `put_i64`, `put_f64`, `put_bool`, ... append one
+// piece to a growing `str` (and `put_vec_*` append to a `Vec<u8>`).
+
+// ------------------------------------------------------------------ pieces into a `str`
+
+/// Appends `s`.
+pub fn put_str(mut out: str, s: str) {
+    out.push(s)
+}
+
+/// Appends the byte `b` as a character.
+pub fn put_byte(mut out: str, b: u8) {
+    if b < 128u8 {
+        std.text.push_byte(mut out, b)
+    } else {
+        std.text.push_scalar(mut out, b.to_u32())
+    }
+}
+
+/// Appends the Unicode scalar `c`.
+pub fn put_char(mut out: str, c: u32) {
+    std.text.push_scalar(mut out, c)
+}
+
+/// `n` in decimal.
+pub fn put_u64(mut out: str, n: u64) {
+    bob.num.put_digits(n, 1, mut out)
+}
+
+/// `n` in decimal (usize is u64 in Blood).
+pub fn put_usize(mut out: str, n: u64) {
+    bob.num.put_digits(n, 1, mut out)
+}
+
+/// `n` in decimal.
+pub fn put_u32(mut out: str, n: u32) {
+    bob.num.put_digits(n.to_u64(), 1, mut out)
+}
+
+/// `n` in decimal, with a minus when it is negative.
+pub fn put_i64(mut out: str, n: i64) {
+    if n < 0i64 {
+        std.text.push_byte(mut out, 45u8)
+        put_u64(mut out, std.i64.unsigned_abs(n))
+    } else {
+        put_u64(mut out, n.to_u64())
+    }
+}
+
+/// `n` in decimal.
+pub fn put_i32(mut out: str, n: i32) {
+    put_i64(mut out, n.to_i64())
+}
+
+/// `x` as `{}` writes it: shortest round-trip digits, `inf` / `-inf` / `NaN`.
+pub fn put_f64(mut out: str, x: f64) {
+    bob.num.put_f64(x, mut out)
+}
+
+/// `true` or `false`.
+pub fn put_bool(mut out: str, b: bool) {
+    put_str(mut out, bool_word(b))
+}
+
+/// A `Word` as text.
+pub fn put_word(mut out: str, w: Word) {
+    put_str(mut out, w.text())
+}
+
+/// `x` with `prec` digits after the point.
+pub fn put_fixed(mut out: str, x: f64, prec: u64) {
+    bob.num.put_fixed(x, prec, mut out)
+}
+
+/// A `Fixed` piece.
+pub fn put_fixed_value(mut out: str, f: Fixed) {
+    bob.num.put_fixed(f.x, f.prec, mut out)
+}
+
+/// A quoted JSON string.
+pub fn put_quoted(mut out: str, s: str, ctl: bool) {
+    std.text.push_byte(mut out, 34u8)
+    let from = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        let esc: str = if c == 34u8 {
+            "\\\""
+        } else if c == 92u8 {
+            "\\\\"
+        } else if c == 10u8 && ctl {
+            "\\n"
+        } else if c == 9u8 && ctl {
+            "\\t"
+        } else {
+            ""
+        }
+        if !esc.is_empty() || c < 32u8 {
+            put_str(mut out, s[from..i])
+            if esc.is_empty() {
+                if c < 16u8 {
+                    put_str(mut out, "\\u000")
+                } else {
+                    put_str(mut out, "\\u001")
+                }
+                let hex = "0123456789abcdef"
+                let d = hex.byte((c & 15u8).to_u64())
+                std.text.push_scalar(mut out, d.to_u32())
+            } else {
+                put_str(mut out, esc)
+            }
+            from = i + 1
+        }
+        i += 1
+    }
+    put_str(mut out, s[from..s.len()])
+    std.text.push_byte(mut out, 34u8)
+}
+
+/// A `Quoted` piece.
+pub fn put_quoted_value(mut out: str, q: Quoted) {
+    put_quoted(mut out, q.text, q.ctl)
+}
+
+/// A comma, unless the output is still empty: the separator of a list being built.
+pub fn put_sep(mut out: str) {
+    if !out.is_empty() {
+        std.text.push_byte(mut out, 44u8)
+    }
+}
+
+// ------------------------------------------------------------------ pieces into `Vec<u8>`
+
+pub fn put_vec_str(mut out: Vec<u8>, s: str) {
+    out.push_str(s)
+}
+
+pub fn put_vec_byte(mut out: Vec<u8>, b: u8) {
+    out.push_byte(b)
+}
+
+pub fn put_vec_char(mut out: Vec<u8>, c: u32) {
+    let _ = out.push_scalar(c)
+}
+
+pub fn put_vec_u64(mut out: Vec<u8>, n: u64) {
+    out.push_u64(n)
+}
+
+pub fn put_vec_usize(mut out: Vec<u8>, n: u64) {
+    out.push_u64(n)
+}
+
+pub fn put_vec_u32(mut out: Vec<u8>, n: u32) {
+    out.push_u64(n.to_u64())
+}
+
+pub fn put_vec_i64(mut out: Vec<u8>, n: i64) {
+    out.push_i64(n)
+}
+
+pub fn put_vec_i32(mut out: Vec<u8>, n: i32) {
+    out.push_i64(n.to_i64())
+}
+
+pub fn put_vec_f64(mut out: Vec<u8>, x: f64) {
+    let t = std.text.with_capacity(32)
+    bob.num.put_f64(x, mut t)
+    out.push_str(t)
+}
+
+pub fn put_vec_bool(mut out: Vec<u8>, b: bool) {
+    out.push_str(bool_word(b))
+}
+
+pub fn put_vec_word(mut out: Vec<u8>, w: Word) {
+    out.push_str(w.text())
+}
+
+pub fn put_vec_fixed(mut out: Vec<u8>, x: f64, prec: u64) {
+    let t = std.text.with_capacity(32)
+    bob.num.put_fixed(x, prec, mut t)
+    out.push_str(t)
+}
+
+pub fn put_vec_quoted(mut out: Vec<u8>, s: str, ctl: bool) {
+    let t = std.text.with_capacity(s.len() + 2)
+    put_quoted(mut t, s, ctl)
+    out.push_str(t)
+}
+
+pub fn put_vec_sep(mut out: Vec<u8>) {
+    if out.len() > 0 {
+        out.push_byte(44u8)
+    }
+}
+
+// ------------------------------------------------------------------ Word
+
+/// A text of up to 16 ASCII characters as a number: its first is the lowest byte. See `w!`.
+/// Blood has no u128, so the 16 bytes are held as two u64 halves (little endian).
+@derive(Copy)
+pub struct Word { pub lo: u64, pub hi: u64 }
+
+/// Packs the bytes of `s` into a `Word`. `s` must be at most 16 non-NUL ASCII bytes.
+pub fn pack(s: str) -> Word {
+    assert s.len() <= 16
+    let v = Word { lo: 0u64, hi: 0u64 }
+    let i = 0u64
+    while i < s.len() && i < 16 {
+        let b = s.byte(i)
+        assert b != 0u8 && b < 128u8
+        if i < 8 {
+            v.lo |= b.to_u64() << (i * 8)
+        } else {
+            v.hi |= b.to_u64() << ((i - 8) * 8)
+        }
+        i += 1
+    }
+    v
+}
+
+/// A `Word` from a short text: the replacement for `w!("...")`.
+pub fn word(s: str) -> Word {
+    pack(s)
+}
+
+pub fn Word.new(s: str) -> Word {
+    pack(s)
+}
+
+pub fn Word.text(w: Word) -> str {
+    let out = std.text.with_capacity(16)
+    let i = 0u64
+    let n = w.len()
+    while i < n {
+        std.text.push_byte(mut out, w.byte(i))
+        i += 1
+    }
+    out
+}
+
+/// Whether `s` is this text.
+pub fn Word.is(w: Word, s: str) -> bool {
+    w.len() == s.len() && w.at(s, 0)
+}
+
+/// Whether this text occurs in `s`.
+pub fn Word.within(w: Word, s: str) -> bool {
+    let i = 0u64
+    while i < s.len() {
+        if w.at(s, i) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// Whether this text stands in `s` at byte `i`.
+pub fn Word.at(w: Word, s: str, i: u64) -> bool {
+    let k = 0u64
+    let n = w.len()
+    while k < n {
+        let p = i + k
+        if p >= s.len() || s.byte(p) != w.byte(k) {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+/// The length in bytes.
+pub fn Word.len(w: Word) -> u64 {
+    let i = 16u64
+    while i > 0 {
+        if w.byte(i - 1) != 0u8 {
+            return i
+        }
+        i -= 1
+    }
+    0u64
+}
+
+/// Byte `i` of the text (mod 16).
+pub fn Word.byte(w: Word, i: u64) -> u8 {
+    let k = i & 15u64
+    if k < 8 {
+        (w.lo >> (k * 8)).to_u8()
+    } else {
+        (w.hi >> ((k - 8) * 8)).to_u8()
+    }
+}
+
+// ------------------------------------------------------------------ number parsing
+
+// Linux's text for the errors that files and pipes give.
+pub fn errno_text(code: i32) -> str {
+    match code {
+        1 => "Operation not permitted",
+        2 => "No such file or directory",
+        5 => "Input/output error",
+        12 => "Cannot allocate memory",
+        13 => "Permission denied",
+        16 => "Device or resource busy",
+        17 => "File exists",
+        20 => "Not a directory",
+        21 => "Is a directory",
+        22 => "Invalid argument",
+        24 => "Too many open files",
+        26 => "Text file busy",
+        27 => "File too large",
+        28 => "No space left on device",
+        30 => "Read-only file system",
+        32 => "Broken pipe",
+        36 => "File name too long",
+        40 => "Too many levels of symbolic links",
+        122 => "Disk quota exceeded",
+        _ => "System error",
+    }
+}
+
+/// The `Display` text of an OS error number, without `fmt`.
+pub fn put_errno(mut out: str, code: i32) {
+    put_str(mut out, errno_text(code))
+    put_str(mut out, " (os error ")
+    put_i32(mut out, code)
+    std.text.push_byte(mut out, 41u8)
+}
+
+/// A whole number from an optional `+` and ASCII digits, as `parse::<usize>` reads it.
+pub fn parse_usize(s: str) -> Option<u64> {
+    let b = s
+    if b.len() == 0 {
+        return .None
+    }
+    let i = 0u64
+    if b.byte(0) == 43u8 {
+        i = 1
+        if i >= b.len() {
+            return .None
+        }
+    }
+    let n = 0u64
+    while i < b.len() {
+        let c = b.byte(i)
+        if c < 48u8 || c > 57u8 {
+            return .None
+        }
+        let d = (c - 48u8).to_u64()
+        if n > (std.u64.MAX - d) / 10 {
+            return .None
+        }
+        n = n * 10 + d
+        i += 1
+    }
+    .Some(n)
+}
+
+/// A signed whole number from optional `+`/`-` and ASCII digits.
+pub fn parse_i64(s: str) -> Option<i64> {
+    let b = s
+    if b.len() == 0 {
+        return .None
+    }
+    let neg = false
+    let from = 0u64
+    if b.byte(0) == 45u8 {
+        neg = true
+        from = 1
+    } else if b.byte(0) == 43u8 {
+        from = 1
+    }
+    if from >= b.len() {
+        return .None
+    }
+    // Count up from zero as a magnitude, bounded so `-9223372036854775808` fits.
+    let limit: u64 = if neg { 9223372036854775808u64 } else { 9223372036854775807u64 }
+    let n = 0u64
+    let i = from
+    while i < b.len() {
+        let c = b.byte(i)
+        if c < 48u8 || c > 57u8 {
+            return .None
+        }
+        let d = (c - 48u8).to_u64()
+        if n > (limit - d) / 10 {
+            return .None
+        }
+        n = n * 10 + d
+        i += 1
+    }
+    if neg {
+        if n == 9223372036854775808u64 {
+            return .Some(-9223372036854775807i64 - 1i64)
+        }
+        .Some(-n.to_i64())
+    } else {
+        .Some(n.to_i64())
+    }
+}
+
+// ------------------------------------------------------------------ helpers
+
+/// `true` or `false`: the one copy of each word, for writing and for reading.
+pub fn bool_word(b: bool) -> str {
+    if b {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+/// A number with a fixed count of decimals, as `{:.N}` writes it.
+@derive(Copy)
+pub struct Fixed { pub x: f64, pub prec: u64 }
+
+pub fn Fixed.new(x: f64, prec: u64) -> Fixed {
+    Fixed { x: x, prec: prec }
+}
+
+/// A quoted JSON string: text and whether newlines/tabs are escaped.
+pub struct Quoted { pub text: str, pub ctl: bool }
+
+pub fn Quoted.new(s: str, ctl: bool) -> Quoted {
+    Quoted { text: s.clone(), ctl: ctl }
+}
+
+/// The separator of a list being built: a comma unless the output is still empty.
+@derive(Copy)
+pub struct Sep { }
+
+pub fn Sep.new() -> Sep {
+    Sep { }
+}
+
+/// `a == b`.
+pub fn is(a: str, b: str) -> bool {
+    a == b
+}
+
+/// Whether `pat` occurs in `hay`.
+pub fn has(hay: str, pat: str) -> bool {
+    find(hay, pat, 0).is_some()
+}
+
+/// Whether `w` is one of the words of `list`.
+pub fn among(w: str, list: str) -> bool {
+    which(w, list) != std.u64.MAX
+}
+
+/// Which of the words of `list`, split by spaces, `w` is, or `u64::MAX`.
+pub fn which(w: str, list: str) -> u64 {
+    let l = list
+    let i = 0u64
+    let at = 0u64
+    loop {
+        while at < l.len() && l.byte(at) <= 32u8 {
+            at += 1
+        }
+        let start = at
+        while at < l.len() && l.byte(at) > 32u8 {
+            at += 1
+        }
+        if at == start {
+            return std.u64.MAX
+        }
+        if at - start == w.len() && l[start..at] == w {
+            return i
+        }
+        i += 1
+    }
+}
+
+/// Where `pat` first occurs in `hay` at or after byte `from`.
+pub fn find(hay: str, pat: str, from: u64) -> Option<u64> {
+    let h = hay
+    let p = pat
+    let has_c = p.len() > 0
+    let c: u8 = if has_c { p.byte(0) } else { 0u8 }
+    let has_d = p.len() > 1
+    let d: u8 = if has_d { p.byte(1) } else { 0u8 }
+    let i = from
+    while i <= h.len() {
+        let okc = if has_c { i < h.len() && h.byte(i) == c } else { true }
+        let okd = if has_d { i + 1 < h.len() && h.byte(i + 1) == d } else { true }
+        if okc && okd && h.matches_at(i, p) {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+/// `String::from(s)`.
+pub fn st(s: str) -> str {
+    s.clone()
+}
+
+/// `s.to_ascii_lowercase()`, by one shared loop.
+pub fn lower(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        let d: u32 = if c >= 65u32 && c <= 90u32 { c + 32u32 } else { c }
+        std.text.push_scalar(mut out, d)
+    }
+    out
+}

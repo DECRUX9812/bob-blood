@@ -1,0 +1,87 @@
+// Bob Metal. All scene buffers use arrays of 16-byte vectors shared with Rust.
+#include <metal_stdlib>
+#include <metal_raytracing>
+using namespace metal;
+using namespace raytracing;
+
+constant float PI = M_PI_F;
+
+struct RawMat {
+    float4 color;       // xyz linear base, w alpha
+    float4 secondary;   // xyz color2, w shader_scale
+    float4 emission;    // xyz emissive * emission_strength, w lit
+    float4 pbr;         // metallic, roughness, transmission, ior
+    float4 finish;      // clearcoat, sheen, aniso, depth
+    float4 pattern;     // sk as float, bump, snow, tscale
+    float4 fx;          // round, wear, dirt, sss
+    float4 edge;        // xyz edge tint, w rough_var
+    float4 tex;         // xyz bbox centre, w half-height
+    float4 sssRadius;   // w bitcast: where a bent part's corners before the bend are, past its first edge record
+    float4 sssColor;
+    float4 grain;       // xyz direction the piece runs in, w finish (0 or 1 = none, 2 solid, 3 cloth)
+    float4 thin;        // xyz its thinnest way across, w lumps of the finish to a unit of length
+    uint4 images;       // xyz 1-based colour, roughness, bump (0 = none), w brush
+};
+
+struct Mat {
+    float3 base;
+    float metallic, rough, transmission, ior, clearcoat, sheen, f0;
+    float3 emit;
+    float alpha, cc_a;
+    float3 edge;
+    float asp;
+    float2 bt;          // horizontal rough direction before projection, zero for default
+    bool lam;
+};
+
+struct Light {
+    float4 pos;       // w type 0 point, 1 spot, 2 area, 3 sun
+    float4 dir;       // w area width
+    float4 tangent;   // w radius
+    float4 bitangent; // w cos_max
+    float4 color;     // w power
+    float4 le;        // w camera
+    float4 shape;     // cos_out, cos_in, area height, 1 a softbox, 2 a window
+};
+
+struct World {
+    float4 top;       // w strength
+    float4 horizon;   // w physical
+    float4 bottom;    // w fog density
+    float4 sun;       // xyz sun_dir, w sun_strength
+    float4 glow;      // w glow_height
+    float4 fog;       // xyz fog_color, w fog_height
+    float4 hdri;      // x rotation radians; studio sweep: y and z middle, w radius (0 = none)
+    float4 room;      // xyz the way to the window of a photo's studio, 0 = no room
+    uint4 image;      // width (0 = no HDRI), height, pixel offset, unused
+};
+
+struct Config {
+    float4 pos;     // w tan_half
+    float4 forward; // w ortho_h (zero for perspective)
+    float4 right;   // w aperture
+    float4 up;      // w focus
+    float4 params;  // ground z, clamp, pixel angle, emitter total
+    uint4 frame;    // width, height, samples, bounces
+    uint4 counts;   // ground material (0xffffffff = none), lights, emitters, triangles
+    uint4 options;  // seed low, seed high, all opaque, transparent background
+    World world;
+};
+
+struct ImageInfo { uint width, height, offset, reserved; };
+struct Emitter { uint tri; float cdf; float lum; float pad; };
+// squares accumulates the squared lengths of the colour, albedo and normal. The guide w lanes hold
+// the RNG state between batches, then the inverse hit count and hit count respectively.
+struct Output { float4 color; float4 albedo; float4 normal; float4 squares; };
+struct Attr { float4 n0, n1, n2; }; // n0.w = bitcast material index, n1.w = bitcast edge index
+struct LightSample { float3 wi; float dist; float3 radiance; float pdf; }; // dist <= 0 if invalid, radiance pre-divided by pdf
+
+inline float max3(float3 v) { return max(max(v.x, v.y), v.z); }
+inline float lum(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
+inline float3 unit(float3 v) { return v * rsqrt(max(dot(v,v), 1e-30f)); }
+inline void onb(float3 n, thread float3 &t, thread float3 &b) {
+    float s = n.z >= 0.0f ? 1.0f : -1.0f;
+    float a = -1.0f / (s + n.z), h = n.x * n.y * a;
+    t = float3(1.0f + s * n.x * n.x * a, s*h, -s*n.x);
+    b = float3(h, s + n.y*n.y*a, -n.y);
+}

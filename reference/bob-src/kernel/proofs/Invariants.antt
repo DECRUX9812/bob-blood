@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.kernel.crate.given use edges-given, in_range-given, is_closed-given, pad-given, starts-given
+from Rattle.kernel.specs use InRange, edges as edges-spec, flip
+from native.List use get_elem?, replicate
+from std.List use Mem
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- What the loop has pushed, followed by the edges of the triangles still to come, is all the edges.
+abbrev pub edges {𝓁} : edges-given {𝓁, _}
+edges = record {
+  loop-t = λ now. now.out ++ edges-spec now.t-iterator ≡ edges-spec now.tris.now;
+}
+
+-- Every triangle passed so far is in range, so the whole list is in range exactly when the rest is.
+abbrev pub in_range {𝓁} : in_range-given {𝓁, _}
+in_range = record {
+  loop-t = λ now. (InRange now.vertex_count now.tris.now → InRange now.vertex_count now.t-iterator)
+    × (InRange now.vertex_count now.t-iterator → InRange now.vertex_count now.tris.now);
+}
+
+-- The scan for repeats: no two neighbours below `i` are equal. The scan for reverses: every key below `j`
+-- has its reverse among the keys, and isn't its own reverse.
+abbrev pub is_closed {𝓁} : is_closed-given {𝓁, _}
+is_closed = record {
+  loop-i = λ now. (1 ≤ now.i)
+    × ((k x y : ℕ) → suc k < now.i → get_elem? now.keys k ≡ Some x → get_elem? now.keys (suc k) ≡ Some y → x ≢ y);
+  loop-i-measure = λ now. length now.keys - now.i;
+  loop-j = λ now. (k x : ℕ) → k < now.j → get_elem? now.keys k ≡ Some x → Mem (flip x) now.keys × (flip x ≢ x);
+  loop-j-measure = λ now. length now.keys - now.j;
+}
+
+-- The scan for where each vertex's edges start goes down to 0.
+abbrev pub starts {𝓁} : starts-given {𝓁, _}
+starts = record {
+  loop-i = λ now. now.i ≤ length now.sorted.now;
+  loop-i-measure = λ now. now.i;
+}
+
+-- Each push brings the length closer to a multiple of four.
+abbrev pub pad {𝓁} : pad-given {𝓁, _}
+pad = record {
+  loop-bytes = λ now.
+    (now.bytes.old ≡ now.args.bytes.old ++ replicate (length now.bytes.old - length now.args.bytes.old) now.fill)
+    × (length now.args.bytes.old ≤ length now.bytes.old)
+    × (length now.bytes.old - length now.args.bytes.old ≤ (4 - length now.args.bytes.old % 4) % 4);
+  loop-bytes-measure = λ now. (4 - length now.bytes % 4) % 4;
+}

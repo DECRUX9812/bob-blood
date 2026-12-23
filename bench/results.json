@@ -1,0 +1,2965 @@
+{
+ "tasks": 32,
+ "match": 32,
+ "geomean_slowdown_port_vs_ref": 1.6796218739901156,
+ "ref_geomean_ms": 3.2111204470561705,
+ "port_geomean_ms": 5.393468142892464,
+ "rows": [
+  {
+   "task": "arched_bridge",
+   "ref": {
+    "ms": 1.91,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "block": {
+       "faces": 109,
+       "watertight": true,
+       "volume": 5.373,
+       "bbox_min": [
+        -2,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        2,
+        0.6,
+        1.6
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 3.019,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "block": {
+       "faces": 109,
+       "watertight": true,
+       "volume": 5.373,
+       "bbox_min": [
+        -2,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        2,
+        0.6,
+        1.6
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "beveled_enclosure",
+   "ref": {
+    "ms": 1.72,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "enclosure": {
+       "faces": 42,
+       "watertight": true,
+       "volume": 1.497,
+       "bbox_min": [
+        -1.2,
+        -0.8,
+        0
+       ],
+       "bbox_max": [
+        1.2,
+        0.8,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 2.198,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "enclosure": {
+       "faces": 42,
+       "watertight": true,
+       "volume": 1.497,
+       "bbox_min": [
+        -1.2,
+        -0.8,
+        0
+       ],
+       "bbox_max": [
+        1.2,
+        0.8,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "bolt",
+   "ref": {
+    "ms": 1.857,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "head": {
+       "faces": 8,
+       "watertight": true,
+       "volume": 0.1949,
+       "bbox_min": [
+        -0.5,
+        -0.433,
+        1.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.433,
+        1.8
+       ]
+      },
+      "shank": {
+       "faces": 34,
+       "watertight": true,
+       "volume": 0.2926,
+       "bbox_min": [
+        -0.25,
+        -0.25,
+        0
+       ],
+       "bbox_max": [
+        0.25,
+        0.25,
+        1.5
+       ]
+      },
+      "bolt": {
+       "faces": 87,
+       "watertight": true,
+       "volume": 0.4827,
+       "bbox_min": [
+        -0.5,
+        -0.433,
+        0
+       ],
+       "bbox_max": [
+        0.5,
+        0.433,
+        1.8
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 3.231,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "head": {
+       "faces": 8,
+       "watertight": true,
+       "volume": 0.1949,
+       "bbox_min": [
+        -0.5,
+        -0.433,
+        1.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.433,
+        1.8
+       ]
+      },
+      "shank": {
+       "faces": 34,
+       "watertight": true,
+       "volume": 0.2926,
+       "bbox_min": [
+        -0.25,
+        -0.25,
+        0
+       ],
+       "bbox_max": [
+        0.25,
+        0.25,
+        1.5
+       ]
+      },
+      "bolt": {
+       "faces": 87,
+       "watertight": true,
+       "volume": 0.4827,
+       "bbox_min": [
+        -0.5,
+        -0.433,
+        0
+       ],
+       "bbox_max": [
+        0.5,
+        0.433,
+        1.8
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "chess_pawn",
+   "ref": {
+    "ms": 8.111,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 4,
+     "parts": {
+      "body": {
+       "faces": 770,
+       "watertight": true,
+       "volume": 0.7528,
+       "bbox_min": [
+        -0.65,
+        -0.65,
+        0
+       ],
+       "bbox_max": [
+        0.65,
+        0.65,
+        1.7
+       ]
+      },
+      "head": {
+       "faces": 512,
+       "watertight": true,
+       "volume": 0.2262,
+       "bbox_min": [
+        -0.38,
+        -0.38,
+        1.64
+       ],
+       "bbox_max": [
+        0.38,
+        0.38,
+        2.4
+       ]
+      },
+      "pawn": {
+       "faces": 1281,
+       "watertight": true,
+       "volume": 0.9751,
+       "bbox_min": [
+        -0.65,
+        -0.65,
+        0
+       ],
+       "bbox_max": [
+        0.65,
+        0.65,
+        2.4
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 14.699,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 9,
+     "parts": {
+      "body": {
+       "faces": 770,
+       "watertight": true,
+       "volume": 0.7528,
+       "bbox_min": [
+        -0.65,
+        -0.65,
+        0
+       ],
+       "bbox_max": [
+        0.65,
+        0.65,
+        1.7
+       ]
+      },
+      "head": {
+       "faces": 512,
+       "watertight": true,
+       "volume": 0.2262,
+       "bbox_min": [
+        -0.38,
+        -0.38,
+        1.64
+       ],
+       "bbox_max": [
+        0.38,
+        0.38,
+        2.4
+       ]
+      },
+      "pawn": {
+       "faces": 1281,
+       "watertight": true,
+       "volume": 0.9751,
+       "bbox_min": [
+        -0.65,
+        -0.65,
+        0
+       ],
+       "bbox_max": [
+        0.65,
+        0.65,
+        2.4
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "cone_funnel",
+   "ref": {
+    "ms": 7.716,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "outer": {
+       "faces": 146,
+       "watertight": true,
+       "volume": 2.445,
+       "bbox_min": [
+        -1,
+        -1,
+        -1.7
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.75
+       ]
+      },
+      "funnel": {
+       "faces": 437,
+       "watertight": true,
+       "components": 2,
+       "genus": 2,
+       "volume": 0.7161,
+       "bbox_min": [
+        -1,
+        -1,
+        -1.7
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.75
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 10.574,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 8,
+     "parts": {
+      "outer": {
+       "faces": 146,
+       "watertight": true,
+       "volume": 2.445,
+       "bbox_min": [
+        -1,
+        -1,
+        -1.7
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.75
+       ]
+      },
+      "funnel": {
+       "faces": 437,
+       "watertight": true,
+       "components": 2,
+       "genus": 2,
+       "volume": 0.7161,
+       "bbox_min": [
+        -1,
+        -1,
+        -1.7
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.75
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "crossed_cyls",
+   "ref": {
+    "ms": 2.181,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "steinmetz": {
+       "faces": 96,
+       "watertight": true,
+       "volume": 0.6638,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 3.073,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "steinmetz": {
+       "faces": 96,
+       "watertight": true,
+       "volume": 0.6638,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "cup_holder",
+   "ref": {
+    "ms": 4.288,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "ring": {
+       "faces": 256,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.1035,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        -0.15
+       ],
+       "bbox_max": [
+        0.6,
+        0.6,
+        0.15
+       ]
+      },
+      "holder": {
+       "faces": 266,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.2055,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        -0.15
+       ],
+       "bbox_max": [
+        2.2,
+        0.6,
+        0.15
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 7.011,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 4,
+     "parts": {
+      "ring": {
+       "faces": 256,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.1035,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        -0.15
+       ],
+       "bbox_max": [
+        0.6,
+        0.6,
+        0.15
+       ]
+      },
+      "holder": {
+       "faces": 266,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.2055,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        -0.15
+       ],
+       "bbox_max": [
+        2.2,
+        0.6,
+        0.15
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "dice",
+   "ref": {
+    "ms": 8.327,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "cube": {
+       "faces": 26,
+       "watertight": true,
+       "volume": 0.9643,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      },
+      "pips": {
+       "faces": 1536,
+       "watertight": true,
+       "components": 3,
+       "volume": 0.009015,
+       "bbox_min": [
+        -0.34,
+        0.11,
+        0.41
+       ],
+       "bbox_max": [
+        0.34,
+        0.29,
+        0.59
+       ]
+      },
+      "die": {
+       "faces": 884,
+       "watertight": true,
+       "volume": 0.9598,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 14.729,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 13,
+     "parts": {
+      "cube": {
+       "faces": 26,
+       "watertight": true,
+       "volume": 0.9643,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      },
+      "pips": {
+       "faces": 1536,
+       "watertight": true,
+       "components": 3,
+       "volume": 0.009015,
+       "bbox_min": [
+        -0.34,
+        0.11,
+        0.41
+       ],
+       "bbox_max": [
+        0.34,
+        0.29,
+        0.59
+       ]
+      },
+      "die": {
+       "faces": 884,
+       "watertight": true,
+       "volume": 0.9598,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "flange_plate",
+   "ref": {
+    "ms": 6.246,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "plate": {
+       "faces": 577,
+       "watertight": true,
+       "genus": 5,
+       "volume": 2.575,
+       "bbox_min": [
+        -2,
+        -1,
+        -0.2
+       ],
+       "bbox_max": [
+        2,
+        1,
+        0.2
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 9.824,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 7,
+     "parts": {
+      "plate": {
+       "faces": 577,
+       "watertight": true,
+       "genus": 5,
+       "volume": 2.575,
+       "bbox_min": [
+        -2,
+        -1,
+        -0.2
+       ],
+       "bbox_max": [
+        2,
+        1,
+        0.2
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "gear_blank",
+   "ref": {
+    "ms": 7.349,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 7,
+     "parts": {
+      "hub": {
+       "faces": 66,
+       "watertight": true,
+       "volume": 1.255,
+       "bbox_min": [
+        -1,
+        -1,
+        -0.2
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.2
+       ]
+      },
+      "tooth": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.024,
+       "bbox_min": [
+        0.9,
+        -0.1,
+        -0.2
+       ],
+       "bbox_max": [
+        1.2,
+        0.1,
+        0.2
+       ]
+      },
+      "gear": {
+       "faces": 305,
+       "watertight": true,
+       "genus": 1,
+       "volume": 1.436,
+       "bbox_min": [
+        -1.2,
+        -1.2,
+        -0.2
+       ],
+       "bbox_max": [
+        1.2,
+        1.2,
+        0.2
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 9.895,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 7,
+     "parts": {
+      "hub": {
+       "faces": 66,
+       "watertight": true,
+       "volume": 1.255,
+       "bbox_min": [
+        -1,
+        -1,
+        -0.2
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.2
+       ]
+      },
+      "tooth": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.024,
+       "bbox_min": [
+        0.9,
+        -0.1,
+        -0.2
+       ],
+       "bbox_max": [
+        1.2,
+        0.1,
+        0.2
+       ]
+      },
+      "gear": {
+       "faces": 305,
+       "watertight": true,
+       "genus": 1,
+       "volume": 1.436,
+       "bbox_min": [
+        -1.2,
+        -1.2,
+        -0.2
+       ],
+       "bbox_max": [
+        1.2,
+        1.2,
+        0.2
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "hex_nut",
+   "ref": {
+    "ms": 2.084,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "nut": {
+       "faces": 210,
+       "watertight": true,
+       "genus": 1,
+       "volume": 1.393,
+       "bbox_min": [
+        -1,
+        -0.866,
+        -0.4
+       ],
+       "bbox_max": [
+        1,
+        0.866,
+        0.4
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 3.667,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 2,
+     "parts": {
+      "nut": {
+       "faces": 210,
+       "watertight": true,
+       "genus": 1,
+       "volume": 1.393,
+       "bbox_min": [
+        -1,
+        -0.866,
+        -0.4
+       ],
+       "bbox_max": [
+        1,
+        0.866,
+        0.4
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "hollow_cube",
+   "ref": {
+    "ms": 1.711,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "frame": {
+       "faces": 48,
+       "watertight": true,
+       "genus": 5,
+       "volume": 0.832,
+       "bbox_min": [
+        -1,
+        -1,
+        -1
+       ],
+       "bbox_max": [
+        1,
+        1,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 2.819,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "frame": {
+       "faces": 48,
+       "watertight": true,
+       "genus": 5,
+       "volume": 0.832,
+       "bbox_min": [
+        -1,
+        -1,
+        -1
+       ],
+       "bbox_max": [
+        1,
+        1,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "keycap",
+   "ref": {
+    "ms": 2.337,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "cap": {
+       "faces": 157,
+       "watertight": true,
+       "volume": 0.4578,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 4.368,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "cap": {
+       "faces": 157,
+       "watertight": true,
+       "volume": 0.4578,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "knob",
+   "ref": {
+    "ms": 6.075,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 4,
+     "parts": {
+      "knob": {
+       "faces": 540,
+       "watertight": true,
+       "components": 2,
+       "volume": 0.9992,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        -0.1
+       ],
+       "bbox_max": [
+        0.6,
+        0.6,
+        1.1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 8.304,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "knob": {
+       "faces": 540,
+       "watertight": true,
+       "components": 2,
+       "volume": 0.9992,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        -0.1
+       ],
+       "bbox_max": [
+        0.6,
+        0.6,
+        1.1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "l_bracket",
+   "ref": {
+    "ms": 2.936,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 2,
+     "parts": {
+      "plate": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.8,
+       "bbox_min": [
+        -1,
+        -0.5,
+        -1
+       ],
+       "bbox_max": [
+        1,
+        0.5,
+        -0.6
+       ]
+      },
+      "wall": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.8,
+       "bbox_min": [
+        -1,
+        -0.5,
+        -1
+       ],
+       "bbox_max": [
+        -0.6,
+        0.5,
+        1
+       ]
+      },
+      "h1": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.1175,
+       "bbox_min": [
+        0.15,
+        -0.25,
+        -1.1
+       ],
+       "bbox_max": [
+        0.65,
+        0.25,
+        -0.5
+       ]
+      },
+      "h2": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.1175,
+       "bbox_min": [
+        -1.1,
+        -0.25,
+        0.15
+       ],
+       "bbox_max": [
+        -0.5,
+        0.25,
+        0.65
+       ]
+      },
+      "bracket": {
+       "faces": 295,
+       "watertight": true,
+       "genus": 2,
+       "volume": 1.283,
+       "bbox_min": [
+        -1,
+        -0.5,
+        -1
+       ],
+       "bbox_max": [
+        1,
+        0.5,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 5.135,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "plate": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.8,
+       "bbox_min": [
+        -1,
+        -0.5,
+        -1
+       ],
+       "bbox_max": [
+        1,
+        0.5,
+        -0.6
+       ]
+      },
+      "wall": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.8,
+       "bbox_min": [
+        -1,
+        -0.5,
+        -1
+       ],
+       "bbox_max": [
+        -0.6,
+        0.5,
+        1
+       ]
+      },
+      "h1": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.1175,
+       "bbox_min": [
+        0.15,
+        -0.25,
+        -1.1
+       ],
+       "bbox_max": [
+        0.65,
+        0.25,
+        -0.5
+       ]
+      },
+      "h2": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.1175,
+       "bbox_min": [
+        -1.1,
+        -0.25,
+        0.15
+       ],
+       "bbox_max": [
+        -0.5,
+        0.25,
+        0.65
+       ]
+      },
+      "bracket": {
+       "faces": 295,
+       "watertight": true,
+       "genus": 2,
+       "volume": 1.283,
+       "bbox_min": [
+        -1,
+        -0.5,
+        -1
+       ],
+       "bbox_max": [
+        1,
+        0.5,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "lens_cap",
+   "ref": {
+    "ms": 4.562,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "cap": {
+       "faces": 551,
+       "watertight": true,
+       "volume": 0.5585,
+       "bbox_min": [
+        -1,
+        -1,
+        0
+       ],
+       "bbox_max": [
+        1,
+        1,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 8.706,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "cap": {
+       "faces": 551,
+       "watertight": true,
+       "volume": 0.5585,
+       "bbox_min": [
+        -1,
+        -1,
+        0
+       ],
+       "bbox_max": [
+        1,
+        1,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "mirrored_bracket",
+   "ref": {
+    "ms": 2.795,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 2,
+     "parts": {
+      "arm": {
+       "faces": 78,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.08602,
+       "bbox_min": [
+        0.15,
+        -0.15,
+        -0.1
+       ],
+       "bbox_max": [
+        1.65,
+        0.15,
+        0.1
+       ]
+      },
+      "bracket": {
+       "faces": 172,
+       "watertight": true,
+       "genus": 2,
+       "volume": 0.214,
+       "bbox_min": [
+        -1.65,
+        -0.3,
+        -0.1
+       ],
+       "bbox_max": [
+        1.65,
+        0.3,
+        0.1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 4.361,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "arm": {
+       "faces": 78,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.08602,
+       "bbox_min": [
+        0.15,
+        -0.15,
+        -0.1
+       ],
+       "bbox_max": [
+        1.65,
+        0.15,
+        0.1
+       ]
+      },
+      "bracket": {
+       "faces": 172,
+       "watertight": true,
+       "genus": 2,
+       "volume": 0.214,
+       "bbox_min": [
+        -1.65,
+        -0.3,
+        -0.1
+       ],
+       "bbox_max": [
+        1.65,
+        0.3,
+        0.1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "pedestal_bowl",
+   "ref": {
+    "ms": 1.511,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 0,
+     "parts": {
+      "body": {
+       "faces": 513,
+       "watertight": true,
+       "volume": 0.582,
+       "bbox_min": [
+        -1,
+        -1,
+        0
+       ],
+       "bbox_max": [
+        1,
+        1,
+        1.3
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 2.97,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "body": {
+       "faces": 513,
+       "watertight": true,
+       "volume": 0.582,
+       "bbox_min": [
+        -1,
+        -1,
+        0
+       ],
+       "bbox_max": [
+        1,
+        1,
+        1.3
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "pegboard",
+   "ref": {
+    "ms": 7.328,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "board": {
+       "faces": 661,
+       "watertight": true,
+       "genus": 14,
+       "volume": 1.145,
+       "bbox_min": [
+        -1.5,
+        -1,
+        -0.1
+       ],
+       "bbox_max": [
+        1.5,
+        1,
+        0.1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 11.485,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 11,
+     "parts": {
+      "board": {
+       "faces": 661,
+       "watertight": true,
+       "genus": 14,
+       "volume": 1.145,
+       "bbox_min": [
+        -1.5,
+        -1,
+        -0.1
+       ],
+       "bbox_max": [
+        1.5,
+        1,
+        0.1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "pipe_elbow",
+   "ref": {
+    "ms": 7.267,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 4,
+     "parts": {
+      "a": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 1.566,
+       "bbox_min": [
+        -2,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0,
+        0.5,
+        0.5
+       ]
+      },
+      "b": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 1.566,
+       "bbox_min": [
+        -0.5,
+        0,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        2,
+        0.5
+       ]
+      },
+      "sph": {
+       "faces": 1152,
+       "watertight": true,
+       "volume": 0.5199,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      },
+      "elbow": {
+       "faces": 386,
+       "watertight": true,
+       "volume": 3.097,
+       "bbox_min": [
+        -2,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        2,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 10.929,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 7,
+     "parts": {
+      "a": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 1.566,
+       "bbox_min": [
+        -2,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0,
+        0.5,
+        0.5
+       ]
+      },
+      "b": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 1.566,
+       "bbox_min": [
+        -0.5,
+        0,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        2,
+        0.5
+       ]
+      },
+      "sph": {
+       "faces": 1152,
+       "watertight": true,
+       "volume": 0.5199,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        0.5
+       ]
+      },
+      "elbow": {
+       "faces": 386,
+       "watertight": true,
+       "volume": 3.097,
+       "bbox_min": [
+        -2,
+        -0.5,
+        -0.5
+       ],
+       "bbox_max": [
+        0.5,
+        2,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "pipe_tee",
+   "ref": {
+    "ms": 11.678,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 9,
+     "parts": {
+      "main_outer": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 4.521,
+       "bbox_min": [
+        -2,
+        -0.6,
+        -0.6
+       ],
+       "bbox_max": [
+        2,
+        0.6,
+        0.6
+       ]
+      },
+      "branch_outer": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 1.57,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        2
+       ]
+      },
+      "main_bore": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 2.11,
+       "bbox_min": [
+        -2.1,
+        -0.4,
+        -0.4
+       ],
+       "bbox_max": [
+        2.1,
+        0.4,
+        0.4
+       ]
+      },
+      "branch_bore": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 0.6751,
+       "bbox_min": [
+        -0.32,
+        -0.32,
+        0
+       ],
+       "bbox_max": [
+        0.32,
+        0.32,
+        2.1
+       ]
+      },
+      "junction": {
+       "faces": 1039,
+       "watertight": true,
+       "genus": 2,
+       "volume": 3.13,
+       "bbox_min": [
+        -2,
+        -0.6,
+        -0.6
+       ],
+       "bbox_max": [
+        2,
+        0.6,
+        2
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 18.044,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 14,
+     "parts": {
+      "main_outer": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 4.521,
+       "bbox_min": [
+        -2,
+        -0.6,
+        -0.6
+       ],
+       "bbox_max": [
+        2,
+        0.6,
+        0.6
+       ]
+      },
+      "branch_outer": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 1.57,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        0.5,
+        0.5,
+        2
+       ]
+      },
+      "main_bore": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 2.11,
+       "bbox_min": [
+        -2.1,
+        -0.4,
+        -0.4
+       ],
+       "bbox_max": [
+        2.1,
+        0.4,
+        0.4
+       ]
+      },
+      "branch_bore": {
+       "faces": 98,
+       "watertight": true,
+       "volume": 0.6751,
+       "bbox_min": [
+        -0.32,
+        -0.32,
+        0
+       ],
+       "bbox_max": [
+        0.32,
+        0.32,
+        2.1
+       ]
+      },
+      "junction": {
+       "faces": 1039,
+       "watertight": true,
+       "genus": 2,
+       "volume": 3.13,
+       "bbox_min": [
+        -2,
+        -0.6,
+        -0.6
+       ],
+       "bbox_max": [
+        2,
+        0.6,
+        2
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "shelled_box",
+   "ref": {
+    "ms": 1.006,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 0,
+     "parts": {
+      "tray": {
+       "faces": 14,
+       "watertight": true,
+       "volume": 0.3963,
+       "bbox_min": [
+        -1,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        1,
+        0.6,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 1.785,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 0,
+     "parts": {
+      "tray": {
+       "faces": 14,
+       "watertight": true,
+       "volume": 0.3963,
+       "bbox_min": [
+        -1,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        1,
+        0.6,
+        0.5
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "slotted_block",
+   "ref": {
+    "ms": 2.335,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "block": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 7.2,
+       "bbox_min": [
+        -1.5,
+        -1,
+        -0.6
+       ],
+       "bbox_max": [
+        1.5,
+        1,
+        0.6
+       ]
+      },
+      "slot": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 1.92,
+       "bbox_min": [
+        -1.6,
+        -0.5,
+        0.1
+       ],
+       "bbox_max": [
+        1.6,
+        0.5,
+        0.7
+       ]
+      },
+      "hole": {
+       "faces": 66,
+       "watertight": true,
+       "volume": 0.4313,
+       "bbox_min": [
+        -0.25,
+        -1.1,
+        -0.45
+       ],
+       "bbox_max": [
+        0.25,
+        1.1,
+        0.05
+       ]
+      },
+      "guide": {
+       "faces": 204,
+       "watertight": true,
+       "genus": 1,
+       "volume": 5.308,
+       "bbox_min": [
+        -1.5,
+        -1,
+        -0.6
+       ],
+       "bbox_max": [
+        1.5,
+        1,
+        0.6
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 4.183,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 2,
+     "parts": {
+      "block": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 7.2,
+       "bbox_min": [
+        -1.5,
+        -1,
+        -0.6
+       ],
+       "bbox_max": [
+        1.5,
+        1,
+        0.6
+       ]
+      },
+      "slot": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 1.92,
+       "bbox_min": [
+        -1.6,
+        -0.5,
+        0.1
+       ],
+       "bbox_max": [
+        1.6,
+        0.5,
+        0.7
+       ]
+      },
+      "hole": {
+       "faces": 66,
+       "watertight": true,
+       "volume": 0.4313,
+       "bbox_min": [
+        -0.25,
+        -1.1,
+        -0.45
+       ],
+       "bbox_max": [
+        0.25,
+        1.1,
+        0.05
+       ]
+      },
+      "guide": {
+       "faces": 204,
+       "watertight": true,
+       "genus": 1,
+       "volume": 5.308,
+       "bbox_min": [
+        -1.5,
+        -1,
+        -0.6
+       ],
+       "bbox_max": [
+        1.5,
+        1,
+        0.6
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "spool",
+   "ref": {
+    "ms": 4.032,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "core": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.5012,
+       "bbox_min": [
+        -0.4,
+        -0.4,
+        -0.5
+       ],
+       "bbox_max": [
+        0.4,
+        0.4,
+        0.5
+       ]
+      },
+      "flange": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.3133,
+       "bbox_min": [
+        -1,
+        -1,
+        -0.05
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.05
+       ]
+      },
+      "spool": {
+       "faces": 337,
+       "watertight": true,
+       "genus": 1,
+       "volume": 1,
+       "bbox_min": [
+        -1,
+        -1,
+        -0.55
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.55
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 7.149,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "core": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.5012,
+       "bbox_min": [
+        -0.4,
+        -0.4,
+        -0.5
+       ],
+       "bbox_max": [
+        0.4,
+        0.4,
+        0.5
+       ]
+      },
+      "flange": {
+       "faces": 50,
+       "watertight": true,
+       "volume": 0.3133,
+       "bbox_min": [
+        -1,
+        -1,
+        -0.05
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.05
+       ]
+      },
+      "spool": {
+       "faces": 337,
+       "watertight": true,
+       "genus": 1,
+       "volume": 1,
+       "bbox_min": [
+        -1,
+        -1,
+        -0.55
+       ],
+       "bbox_max": [
+        1,
+        1,
+        0.55
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "step_block",
+   "ref": {
+    "ms": 1.346,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 0,
+     "parts": {
+      "s1": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.9,
+       "bbox_min": [
+        -1.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.3
+       ]
+      },
+      "s2": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.6,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        0.3
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.6
+       ]
+      },
+      "s3": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.3,
+       "bbox_min": [
+        0.5,
+        -0.5,
+        0.6
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.9
+       ]
+      },
+      "stairs": {
+       "faces": 16,
+       "watertight": true,
+       "volume": 1.8,
+       "bbox_min": [
+        -1.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.9
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 2.279,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "s1": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.9,
+       "bbox_min": [
+        -1.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.3
+       ]
+      },
+      "s2": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.6,
+       "bbox_min": [
+        -0.5,
+        -0.5,
+        0.3
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.6
+       ]
+      },
+      "s3": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.3,
+       "bbox_min": [
+        0.5,
+        -0.5,
+        0.6
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.9
+       ]
+      },
+      "stairs": {
+       "faces": 16,
+       "watertight": true,
+       "volume": 1.8,
+       "bbox_min": [
+        -1.5,
+        -0.5,
+        0
+       ],
+       "bbox_max": [
+        1.5,
+        0.5,
+        0.9
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "stepped_shaft",
+   "ref": {
+    "ms": 1.901,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 0,
+     "parts": {
+      "shaft": {
+       "faces": 641,
+       "watertight": true,
+       "volume": 3.596,
+       "bbox_min": [
+        -0.9,
+        -0.9,
+        0
+       ],
+       "bbox_max": [
+        0.9,
+        0.9,
+        3.6
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 3.94,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "shaft": {
+       "faces": 641,
+       "watertight": true,
+       "volume": 3.596,
+       "bbox_min": [
+        -0.9,
+        -0.9,
+        0
+       ],
+       "bbox_max": [
+        0.9,
+        0.9,
+        3.6
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "subdiv_blob",
+   "ref": {
+    "ms": 1.364,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 0,
+     "parts": {
+      "blob": {
+       "faces": 224,
+       "watertight": true,
+       "volume": 0.5684,
+       "bbox_min": [
+        -0.4541,
+        -0.4541,
+        -0.4392
+       ],
+       "bbox_max": [
+        0.4541,
+        0.4541,
+        1.064
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 2.228,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "blob": {
+       "faces": 224,
+       "watertight": true,
+       "volume": 0.5684,
+       "bbox_min": [
+        -0.4541,
+        -0.4541,
+        -0.4392
+       ],
+       "bbox_max": [
+        0.4541,
+        0.4541,
+        1.064
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "subdiv_mug",
+   "ref": {
+    "ms": 4.53,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 4,
+     "parts": {
+      "body": {
+       "faces": 194,
+       "watertight": true,
+       "volume": 0.6703,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        0.6,
+        0.6,
+        1.4
+       ]
+      },
+      "handle": {
+       "faces": 290,
+       "watertight": true,
+       "volume": 0.02104,
+       "bbox_min": [
+        0.5466,
+        -0.08,
+        0.3501
+       ],
+       "bbox_max": [
+        1.05,
+        0.08,
+        1.05
+       ]
+      },
+      "mug": {
+       "faces": 516,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.6895,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        1.05,
+        0.6,
+        1.4
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 9.152,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "body": {
+       "faces": 194,
+       "watertight": true,
+       "volume": 0.6703,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        0.6,
+        0.6,
+        1.4
+       ]
+      },
+      "handle": {
+       "faces": 290,
+       "watertight": true,
+       "volume": 0.02104,
+       "bbox_min": [
+        0.5466,
+        -0.08,
+        0.3501
+       ],
+       "bbox_max": [
+        1.05,
+        0.08,
+        1.05
+       ]
+      },
+      "mug": {
+       "faces": 516,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.6895,
+       "bbox_min": [
+        -0.6,
+        -0.6,
+        0
+       ],
+       "bbox_max": [
+        1.05,
+        0.6,
+        1.4
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "table_frame",
+   "ref": {
+    "ms": 1.335,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 0,
+     "parts": {
+      "top": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.4032,
+       "bbox_min": [
+        -1.2,
+        -0.7,
+        0.88
+       ],
+       "bbox_max": [
+        1.2,
+        0.7,
+        1
+       ]
+      },
+      "leg": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.01267,
+       "bbox_min": [
+        -0.06,
+        -0.06,
+        0
+       ],
+       "bbox_max": [
+        0.06,
+        0.06,
+        0.88
+       ]
+      },
+      "table": {
+       "faces": 41,
+       "watertight": true,
+       "volume": 0.4539,
+       "bbox_min": [
+        -1.2,
+        -0.7,
+        0
+       ],
+       "bbox_max": [
+        1.2,
+        0.7,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 2.769,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "top": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.4032,
+       "bbox_min": [
+        -1.2,
+        -0.7,
+        0.88
+       ],
+       "bbox_max": [
+        1.2,
+        0.7,
+        1
+       ]
+      },
+      "leg": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.01267,
+       "bbox_min": [
+        -0.06,
+        -0.06,
+        0
+       ],
+       "bbox_max": [
+        0.06,
+        0.06,
+        0.88
+       ]
+      },
+      "table": {
+       "faces": 41,
+       "watertight": true,
+       "volume": 0.4539,
+       "bbox_min": [
+        -1.2,
+        -0.7,
+        0
+       ],
+       "bbox_max": [
+        1.2,
+        0.7,
+        1
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "torus_link",
+   "ref": {
+    "ms": 4.91,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "a": {
+       "faces": 512,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.7645,
+       "bbox_min": [
+        -1.2,
+        -1.2,
+        -0.2
+       ],
+       "bbox_max": [
+        1.2,
+        1.2,
+        0.2
+       ]
+      },
+      "b": {
+       "faces": 512,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.7645,
+       "bbox_min": [
+        -0.2,
+        -0.2,
+        -1.2
+       ],
+       "bbox_max": [
+        2.2,
+        0.2,
+        1.2
+       ]
+      },
+      "chain": {
+       "faces": 1024,
+       "watertight": true,
+       "components": 2,
+       "genus": 2,
+       "volume": 1.529,
+       "bbox_min": [
+        -1.2,
+        -1.2,
+        -1.2
+       ],
+       "bbox_max": [
+        2.2,
+        1.2,
+        1.2
+       ]
+      }
+     },
+     "warnings": [
+      "line 3: chain is 2 separate pieces: what was added near (1.000, 0.000, 0.000) does not touch the rest"
+     ]
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 9.546,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 6,
+     "parts": {
+      "a": {
+       "faces": 512,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.7645,
+       "bbox_min": [
+        -1.2,
+        -1.2,
+        -0.2
+       ],
+       "bbox_max": [
+        1.2,
+        1.2,
+        0.2
+       ]
+      },
+      "b": {
+       "faces": 512,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.7645,
+       "bbox_min": [
+        -0.2,
+        -0.2,
+        -1.2
+       ],
+       "bbox_max": [
+        2.2,
+        0.2,
+        1.2
+       ]
+      },
+      "chain": {
+       "faces": 1024,
+       "watertight": true,
+       "components": 2,
+       "genus": 2,
+       "volume": 1.529,
+       "bbox_min": [
+        -1.2,
+        -1.2,
+        -1.2
+       ],
+       "bbox_max": [
+        2.2,
+        1.2,
+        1.2
+       ]
+      }
+     },
+     "warnings": [
+      "line 3: chain is 2 separate pieces: what was added near (1.000, 0.000, 0.000) does not touch the rest"
+     ]
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "vent_panel",
+   "ref": {
+    "ms": 2.038,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 1,
+     "parts": {
+      "slot": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.048,
+       "bbox_min": [
+        -0.05,
+        -0.6,
+        -0.2
+       ],
+       "bbox_max": [
+        0.05,
+        0.6,
+        0.2
+       ]
+      },
+      "panel": {
+       "faces": 110,
+       "watertight": true,
+       "genus": 10,
+       "volume": 0.36,
+       "bbox_min": [
+        -1.5,
+        -0.8,
+        -0.05
+       ],
+       "bbox_max": [
+        1.5,
+        0.8,
+        0.05
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 3.859,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 2,
+     "parts": {
+      "slot": {
+       "faces": 6,
+       "watertight": true,
+       "volume": 0.048,
+       "bbox_min": [
+        -0.05,
+        -0.6,
+        -0.2
+       ],
+       "bbox_max": [
+        0.05,
+        0.6,
+        0.2
+       ]
+      },
+      "panel": {
+       "faces": 110,
+       "watertight": true,
+       "genus": 10,
+       "volume": 0.36,
+       "bbox_min": [
+        -1.5,
+        -0.8,
+        -0.05
+       ],
+       "bbox_max": [
+        1.5,
+        0.8,
+        0.05
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  },
+  {
+   "task": "washer",
+   "ref": {
+    "ms": 3.359,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 2,
+     "parts": {
+      "washer": {
+       "faces": 256,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.1807,
+       "bbox_min": [
+        -0.8,
+        -0.8,
+        -0.06
+       ],
+       "bbox_max": [
+        0.8,
+        0.8,
+        0.06
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "port": {
+    "ms": 5.217,
+    "ok": true,
+    "report": {
+     "ok": true,
+     "elapsed_ms": 3,
+     "parts": {
+      "washer": {
+       "faces": 256,
+       "watertight": true,
+       "genus": 1,
+       "volume": 0.1807,
+       "bbox_min": [
+        -0.8,
+        -0.8,
+        -0.06
+       ],
+       "bbox_max": [
+        0.8,
+        0.8,
+        0.06
+       ]
+      }
+     }
+    },
+    "stderr": ""
+   },
+   "match": true
+  }
+ ]
+}

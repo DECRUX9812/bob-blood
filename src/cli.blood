@@ -1,0 +1,2238 @@
+namespace bob.cli
+
+// The command line: `bob eval`, `bob render`, `bob spec` and the rest.
+// Port of reference/bob-src/src/cli.rt.
+//
+// Errors travel as Result<_, str> (the message the Rattle original returned as Err(String)).
+// IO and environment services: every function names what it uses in `needs`; run() needs
+// { std.sys.Host } (no std.os.Libc: that needs an ffi package declaration). Threads default
+// to 4 when the script leaves render.threads at 0 (Rattle asked the OS for the CPU count).
+
+const VERSION: str = "1.1.1"
+const PROJECT_URL: str = "https://github.com/Bndrwe/bob"
+const U32MAX: u64 = 4294967295
+
+fn fmin(a: f64, b: f64) -> f64 { if b < a { b } else { a } }
+fn fmax(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+
+fn is_digit(c: u8) -> bool { c >= 48u8 && c <= 57u8 }
+
+// ------------------------------------------------------------------ pieces
+
+fn u64_text(n: u64) -> str {
+    let s = ""
+    bob.text.put_u64(mut s, n)
+    s
+}
+
+fn fixed_text(x: f64, prec: u64) -> str {
+    let s = ""
+    bob.text.put_fixed(mut s, x, prec)
+    s
+}
+
+/// One `std::io::Error` text for a std.sys.IoKind.
+fn io_err_text(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Other { code } => "${std.text.show(kind)} (os error ${code})",
+        _ => std.text.show(kind),
+    }
+}
+
+// ------------------------------------------------------------------ options
+
+/// Every option of `bob eval` / `bob render`.
+pub struct Opts {
+    pub json: bool,
+    pub outs: Vec<str>,
+    /// `--format glb|stl|obj|3mf`: the type written by `--out`, whatever its name ends in.
+    pub format: str,
+    pub renders: Vec<str>,
+    pub scene: bool,
+    /// `--visibility`: report per-part visible pixels in the JSON output.
+    pub visibility: bool,
+    pub spp: u64,
+    pub size: (u64, u64),
+    pub script: str,
+    pub quiet: bool,
+    pub frames: u64,
+    pub fps: u64,
+    /// `--json` with every field at full precision, as before compact output.
+    pub full: bool,
+    pub preview: bool,
+    /// Strict validation rejects self-crossing outlines and discarded parts.
+    pub strict: bool,
+    /// Every script named; more than one, `--out-dir`, `--ext` or `--variant` runs a batch.
+    pub scripts: Vec<str>,
+    /// `--set name=value`: replaces the value of the script's first top-level `name = ...`.
+    pub sets: Vec<str>,
+    /// `--variant "a=1;b=2"`: one more run of each script, with these sets.
+    pub variants: Vec<str>,
+    pub out_dir: str,
+    pub exts: Vec<str>,
+}
+
+pub fn new_opts() -> Opts {
+    Opts {
+        json: false,
+        outs: Vec.new(),
+        format: "",
+        renders: Vec.new(),
+        scene: false,
+        visibility: false,
+        spp: 0u64,
+        size: (0u64, 0u64),
+        script: "-",
+        quiet: false,
+        frames: 0u64,
+        fps: 0u64,
+        full: false,
+        preview: false,
+        strict: true,
+        scripts: Vec.new(),
+        sets: Vec.new(),
+        variants: Vec.new(),
+        out_dir: "",
+        exts: Vec.new(),
+    }
+}
+
+// ------------------------------------------------------------------ text checks
+
+/// ASCII lowercase of a byte.
+fn ascii_lower(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+/// Whether `path` ends with `suffix`, ignoring ASCII case.
+fn ends_with_ci(path: str, suffix: str) -> bool {
+    let n = suffix.len()
+    if path.len() < n { return false }
+    let off = path.len() - n
+    let i = 0u64
+    while i < n {
+        if ascii_lower(path.byte(off + i)) != ascii_lower(suffix.byte(i)) { return false }
+        i += 1
+    }
+    true
+}
+
+fn is_stl(path: str) -> bool { ends_with_ci(path, ".stl") }
+fn is_obj(path: str) -> bool { ends_with_ci(path, ".obj") }
+
+/// The error of a file that can't be read.
+fn read_failed(path: str, e: str) -> str { io_failed("reading ", path, e) }
+
+/// `reading PATH: ERROR` or `writing PATH: ERROR`.
+fn io_failed(what: str, path: str, e: str) -> str { "${what}${path}: ${e}" }
+
+// ------------------------------------------------------------------ output
+
+/// Writes to standard output. A failed write is ignored (Rattle aborted).
+fn say(s: str) needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(s)?
+    } catch {
+        std.sys.IoError { .. } => { let _ = 0u64 }
+    }
+}
+
+/// Writes `error: ` and the message to standard error.
+fn complain(e: str) needs { std.sys.Stdio } {
+    complain_as("error: ", e)
+}
+
+/// Writes a prefixed line to standard error.
+fn complain_as(pre: str, e: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("${pre}${e}")
+}
+
+/// Writes the JSON line of an error, with `tag` first; an empty one has been written before.
+fn say_error(tag: str, e: str) needs { std.sys.Stdio } {
+    if !e.is_empty() {
+        let s = "{"
+        s.push(tag)
+        s.push("\"ok\":false,\"error\":")
+        bob.text.put_quoted(mut s, e, true)
+        s.push("}\n")
+        say(s)
+    }
+}
+
+fn usage() -> str {
+    // The two command lines that start the cli section.
+    let cli = lang_spec_text("cli")
+    let n = match bob.text.find(cli, "\n ", 0) {
+        .Some(i) => i,
+        .None => cli.len(),
+    }
+    if n > cli.len() { n = cli.len() }
+    let start = if cli.len() >= 4 && n >= 4 { 4u64 } else { 0u64 }
+    let out = "bob: 3D modeling and path tracing from a script; `bob spec` gives the language."
+    if start < n { out.push(cli[start..n]) }
+    out
+}
+
+// ------------------------------------------------------------------ option parsing
+
+fn opt_val(args: Vec<str>, i: u64) -> Result<str, str> {
+    if i + 1 < args.len() {
+        .Ok(args[i + 1].clone())
+    } else {
+        .Err("${args[i]} needs a value")
+    }
+}
+
+pub fn parse_opts(args: Vec<str>, start: u64) -> Result<Opts, str> {
+    let o = new_opts()
+    let i = start
+    while i < args.len() {
+        let a = args[i]
+        if a == "--json" {
+            o.json = true
+        } else if a == "--full" {
+            o.json = true
+            o.full = true
+        } else if a == "--preview" {
+            o.preview = true
+        } else if a == "--quiet" || a == "-q" {
+            o.quiet = true
+        } else if a == "--scene" {
+            o.scene = true
+        } else if a == "--visibility" {
+            o.visibility = true
+        } else if a == "--strict" {
+            o.strict = true
+        } else if a == "--no-strict" {
+            o.strict = false
+        } else if a == "--out" || a == "-o" {
+            let v = opt_val(args, i)?
+            if ends_with_ci(v, ".png") || ends_with_ci(v, ".gif") || ends_with_ci(v, ".y4m") {
+                o.renders.push(v.clone())
+            } else {
+                o.outs.push(v.clone())
+            }
+            i += 1
+        } else if a == "--render" || a == "--set" || a == "--variant" || a == "--ext" || a == "--out-dir" || a == "--format" {
+            let v = opt_val(args, i)?
+            if a == "--render" {
+                o.renders.push(v.clone())
+            } else if a == "--set" {
+                o.sets.push(v.clone())
+            } else if a == "--variant" {
+                o.variants.push(v.clone())
+            } else if a == "--ext" {
+                let from: u64 = if v.len() > 0 && v.byte(0) == 46u8 { 1u64 } else { 0u64 }
+                o.exts.push(v[from..v.len()].clone())
+            } else if a == "--format" {
+                if !(v == "glb") && !(v == "stl") && !(v == "obj") && !(v == "3mf") {
+                    return .Err("--format expects glb, stl, obj or 3mf, not '${v}'")
+                }
+                o.format = v.clone()
+            } else {
+                o.out_dir = v.clone()
+            }
+            i += 1
+        } else if a == "--spp" || a == "--frames" || a == "--fps" {
+            let v = opt_val(args, i)?
+            let n = match bob.text.parse_usize(v) {
+                .Some(x) => x,
+                .None => return .Err("${a} needs a number"),
+            }
+            if a == "--spp" {
+                o.spp = n
+            } else {
+                if n == 0 { return .Err("${a} must be at least 1") }
+                if a == "--frames" { o.frames = n } else { o.fps = n }
+            }
+            i += 1
+        } else if a == "--size" {
+            let v = opt_val(args, i)?
+            match bob.text.find(v, "x", 0) {
+                .Some(p) => {
+                    if bob.text.find(v, "x", p + 1).is_some() { return .Err("bad --size".clone()) }
+                    let wtxt = v[0..p]
+                    let htxt = v[p + 1..v.len()]
+                    let w = match bob.text.parse_usize(wtxt) {
+                        .Some(x) => x,
+                        .None => return .Err("bad --size".clone()),
+                    }
+                    let h = match bob.text.parse_usize(htxt) {
+                        .Some(x) => x,
+                        .None => return .Err("bad --size".clone()),
+                    }
+                    o.size = (w, h)
+                }
+                .None => match bob.text.parse_usize(v) {
+                    .Some(w) => o.size = (w, w),
+                    .None => return .Err("bad --size".clone()),
+                },
+            }
+            i += 1
+        } else if a.starts_with("--") {
+            return .Err("unknown option ${a}")
+        } else {
+            o.script = a.clone()
+            o.scripts.push(a.clone())
+        }
+        i += 1
+    }
+    .Ok(o)
+}
+
+// ------------------------------------------------------------------ reading and writing
+
+fn read_script(path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio } {
+    if path == "-" {
+        let b = std.bytes.Bytes.new()
+        let r: Result<(), str> = try {
+            while std.sys.Stdio.read_in(mut b)? > 0 {}
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, .. } => .Err("reading stdin: ${io_err_text(kind)}"),
+        }
+        match r {
+            .Err(e) => return .Err(e),
+            .Ok(()) => {}
+        }
+        let txt: Result<str, str> = try {
+            .Ok(b.to_str()?)
+        } catch {
+            std.Malformed { .. } => .Err("reading stdin: stream did not contain valid UTF-8"),
+        }
+        txt
+    } else {
+        let r: Result<str, str> = try {
+            .Ok(std.sys.Fs.read_text(path)?)
+        } catch {
+            std.sys.IoError { kind, .. } => .Err("reading ${path}: ${io_err_text(kind)}"),
+            std.Malformed { .. } => .Err("reading ${path}: stream did not contain valid UTF-8"),
+        }
+        r
+    }
+}
+
+/// Writes a file, or adds to its end (a video, a frame at a time).
+fn put_file(path: str, data: Vec<u8>, add: bool) -> Result<(), str> needs { std.sys.Fs } {
+    if add {
+        let fd = try {
+            std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+        } catch {
+            std.sys.IoError { kind, .. } => return .Err("writing ${path}: ${io_err_text(kind)}"),
+        }
+        defer std.sys.Fs.close_quiet(move fd)
+        let r: Result<(), str> = try {
+            std.sys.Fs.write_all(fd, data)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, .. } => .Err("writing ${path}: ${io_err_text(kind)}"),
+        }
+        r
+    } else {
+        let r: Result<(), str> = try {
+            std.sys.Fs.write(path, data)?
+            .Ok(())
+        } catch {
+            std.sys.IoError { kind, .. } => .Err("writing ${path}: ${io_err_text(kind)}"),
+        }
+        r
+    }
+}
+
+fn write_file(path: str, data: Vec<u8>) -> Result<(), str> needs { std.sys.Fs } {
+    put_file(path, data, false)
+}
+
+// ------------------------------------------------------------------ evaluation
+
+/// Applies `--set name=value` (or several, `a=1;b=2`): each value replaces the expression of
+/// the script's first top-level assignment to that name.
+fn set_var(mut prog: Vec<bob.lang.Stmt>, s: str) -> Result<(), str> {
+    let v = match lang_parse(s) {
+        .Ok(x) => x,
+        .Err(e) => return .Err("--set ${s}: ${e}"),
+    }
+    for st in move v {
+        let name = ""
+        let e: Option<bob.lang.Expr> = .None
+        let line = 0u64
+        match lang_assign_parts(st) {
+            .Some(t) => { name = t.0; e = .Some(t.1); line = t.2 }
+            .None => return .Err("--set ${s}: give name=value"),
+        }
+        let ee = match e {
+            .Some(x) => x,
+            .None => return .Err("--set ${s}: give name=value"),
+        }
+        let i = 0u64
+        let orig_line = line
+        while i < prog.len() {
+            match lang_stmt_assign(prog[i]) {
+                .Some(nl) => {
+                    if bob.text.is(nl.0, name) { orig_line = nl.1; break }
+                }
+                .None => {}
+            }
+            i += 1
+        }
+        if i < prog.len() {
+            prog[i] = lang_assign_make(name.clone(), ee.clone(), orig_line)
+        } else {
+            return .Err("--set ${name}: the script has no top-level `${name} = ...`")
+        }
+    }
+    .Ok(())
+}
+
+/// Evaluates the script as frame `f` of `n` at `fps` frames a second, with the command
+/// line's size and samples.
+fn eval_at(mut it: bob.lang.Interp, src: str, o: Opts, f: f64, n: u64, fps: u64) -> Result<(), str> {
+    it.reset()
+    it.strict = o.strict
+    if f == 0.0 && o.scene {
+        it.scene.glb_instances = .Some(bob.lang.GlbInstances { groups: 0u64, placements: Vec.new() })
+    }
+    it.time = [f, n.to_f64(), fps.to_f64()]
+    // Parts are kept if the script is going to run again: a clip has its frames or names in it.
+    let keep = (n > 1 || bob.text.has(src, "frames") || bob.text.has(src, "clips")) && !(o.outs.is_empty() && o.renders.is_empty())
+    if keep {
+        let i = 0u64
+        while i < o.sets.len() {
+            if bob.text.has(o.sets[i], "\n") { keep = false }
+            i += 1
+        }
+    }
+    it.keep = keep
+    let prog = match lang_parse(src) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let j = 0u64
+    while j < o.sets.len() {
+        set_var(mut prog, o.sets[j])?
+        j += 1
+    }
+    lang_run(mut it, prog)?
+    if o.frames > 0 {
+        it.scene.render.frames = o.frames.to_f64()
+    }
+    if o.spp > 0 {
+        it.scene.render.spp = o.spp
+    }
+    if o.size.0 > 0 {
+        it.scene.render.width = o.size.0
+        it.scene.render.height = o.size.1
+    } else if o.preview && it.scene.render.width > 400 {
+        // A quick look: 400 pixels wide at the script's aspect, few samples.
+        let hh = it.scene.render.height * 400 / it.scene.render.width
+        it.scene.render.height = if hh < 1 { 1u64 } else { hh }
+        it.scene.render.width = 400
+    }
+    if o.preview && o.spp == 0 {
+        if it.scene.render.spp > 8 { it.scene.render.spp = 8 }
+    }
+    .Ok(())
+}
+
+/// `out.png` as `out_0007.png` for frame 7.
+fn numbered(path: str, k: u64) -> str {
+    let li = path.len()
+    let cut = li
+    let i = li
+    let found = false
+    while i > 0 && !found {
+        i -= 1
+        if path.byte(i) == 46u8 {
+            found = true
+            let j = i
+            let slash = false
+            while j < li {
+                if path.byte(j) == 47u8 { slash = true }
+                j += 1
+            }
+            if !slash { cut = i }
+        }
+    }
+    let ds = u64_text(k + 10000)
+    let mid = if ds.len() >= 5 {
+        ds[1..5]
+    } else if ds.len() > 1 {
+        ds[1..ds.len()]
+    } else {
+        ""
+    }
+    let out = ""
+    out.push(path[0..cut])
+    out.push("_")
+    out.push(mid)
+    out.push(path[cut..li])
+    out
+}
+
+// ------------------------------------------------------------------ pictures
+
+/// Reads the pictures the scene names (paths from the working directory): the textures, then
+/// the environment.
+fn load_images(mut sc: bob.lang.Scene) -> Result<(), str> needs { std.sys.Fs } {
+    if !sc.images.is_empty() { return .Ok(()) }
+    // Only the optional environment may be empty. Skipping a map shifts every later index.
+    let i0 = 0u64
+    while i0 < sc.tex.len() {
+        if sc.tex[i0].trim().is_empty() { return .Err("expected a non-empty texture path".clone()) }
+        i0 += 1
+    }
+    let hd = sc.world.hdri.clone()
+    sc.tex.push(hd)
+    let small = sc_uv_maps(sc)
+    let i = 0u64
+    while i < sc.tex.len() {
+        let f = sc.tex[i].clone()
+        if !f.is_empty() {
+            let d = try {
+                std.sys.Fs.read(f)?
+            } catch {
+                std.sys.IoError { kind, .. } => return .Err("can't read the picture ${f}: ${io_err_text(kind)}"),
+            }
+            let png = d.len() >= 4 && d[0] == 137u8 && d[1] == 80u8 && d[2] == 78u8 && d[3] == 71u8
+            let srgb = color_map(sc.render.ground_mat, i)
+            if !srgb {
+                let k = 0u64
+                while k < sc.parts.len() {
+                    if color_map(sc.parts[k].1.mat, i) { srgb = true; break }
+                    k += 1
+                }
+            }
+            let got = if png {
+                bob.uv.decode_png(d, srgb)
+            } else {
+                decode_hdr(d)
+            }
+            let w = 0u64
+            let h = 0u64
+            let px: Vec<bob.math.V3> = Vec.new()
+            let ok = false
+            match got {
+                .Some(t) => { w = t.0; h = t.1; px = t.2; ok = true }
+                .None => {}
+            }
+            if !ok {
+                return .Err("can't read the picture ${f}: not a whole Radiance .hdr or PNG of 8 or 16 bits (tools/totex.py converts others)")
+            }
+            let im = bob.mesh.Img { w: w, h: h, px: px }
+            if small { bob.uv.shrink(mut im) }
+            sc.images.push(im)
+        }
+        i += 1
+    }
+    .Ok(())
+}
+
+fn hbyte(b: Vec<u8>, i: u64) -> u64 {
+    if i < b.len() { b[i].to_u64() } else { 0u64 }
+}
+
+/// Radiance .hdr (run-length or flat scanlines), in linear light.
+pub fn decode_hdr(b: Vec<u8>) -> Option<(u64, u64, Vec<bob.math.V3>)> {
+    let i = 2u64
+    // The resolution line follows the blank line that ends the header.
+    while i < b.len() && (hbyte(b, i) != 10u64 || hbyte(b, i + 1) != 10u64) {
+        i += 1
+    }
+    let nums: [u64; 2] = [0u64, 0u64]
+    let k = 0u64
+    while k < 2 && i < b.len() {
+        let c = hbyte(b, i)
+        i += 1
+        if c >= 48u64 && c <= 57u64 && nums[k] < 100000u64 {
+            nums[k] = nums[k] * 10 + c - 48
+            let d = hbyte(b, i)
+            if d < 48u64 || d > 57u64 {
+                k += 1
+            }
+        }
+    }
+    i = i + 1
+    let w = nums[1]
+    let h = nums[0]
+    // Run-length data packs at most 16 pixels a byte, so a bigger size is a corrupt header.
+    if hbyte(b, 0) != 35u64 || w < 2 || h < 2 || std.u64.saturating_mul(w, h) > std.u64.saturating_mul(b.len(), 16u64) {
+        return .None
+    }
+    let px: Vec<bob.math.V3> = Vec.new()
+    // One scanline, channel by channel.
+    let sl: Vec<u64> = Vec.new()
+    let sln = w * 4
+    let z0 = 0u64
+    while z0 < sln {
+        sl.push(0u64)
+        z0 += 1
+    }
+    while px.len() < w * h {
+        if i > b.len() {
+            return .None
+        }
+        let j = 0u64
+        if hbyte(b, i) != 2u64 || hbyte(b, i + 1) != 2u64 || hbyte(b, i + 2) > 127u64 {
+            // Four bytes a pixel. Three ones mark the oldest run lengths, which nothing writes now.
+            let x = 0u64
+            while x < w {
+                if i + 4 > b.len() || (hbyte(b, i) == 1u64 && hbyte(b, i + 1) == 1u64 && hbyte(b, i + 2) == 1u64) {
+                    return .None
+                }
+                let kk = 0u64
+                while kk < 4 {
+                    sl[w * kk + x] = hbyte(b, i)
+                    i += 1
+                    kk += 1
+                }
+                x += 1
+            }
+            j = sl.len()
+        } else {
+            i = i + 4
+        }
+        while j < sl.len() && i <= b.len() {
+            let c = hbyte(b, i)
+            i += 1
+            let run = c > 128u64
+            let n = if run { c - 128 } else { c }
+            while n > 0 && j < sl.len() {
+                sl[j] = hbyte(b, i)
+                if !run { i += 1 }
+                j += 1
+                n -= 1
+            }
+            if run { i += 1 }
+        }
+        let x = 0u64
+        while x < w {
+            let e = sl[w * 3 + x]
+            let f: f64 = if e == 0 {
+                0.0
+            } else {
+                let ee = if e < 255u64 { e } else { 255u64 }
+                std.f64.from_bits((ee + 887u64) << 52)
+            }
+            px.push(bob.math.v3(f * sl[x].to_f64(), f * sl[w + x].to_f64(), f * sl[w * 2 + x].to_f64()))
+            x += 1
+        }
+    }
+    .Some((w, h, px))
+}
+
+// ------------------------------------------------------------------ frame preparation
+
+/// Evaluates the script again for the time `at` (in frames) if `again`, and gets its scene ready to
+/// render: the threads, the limits and the pictures it uses.
+fn prepare_frame(mut it: bob.lang.Interp, src: str, o: Opts, at: f64, n: u64, fps: u64, again: bool) -> Result<(), str> needs { std.sys.Fs } {
+    if again {
+        // The moments of one frame share the pictures, which take long to read.
+        let same = std.f64.floor(it.time[0]) == std.f64.floor(at)
+        let tex = std.mem.take(mut it.scene.tex)
+        let images = std.mem.take(mut it.scene.images)
+        match eval_loaded(mut it, src, o, at, n, fps) {
+            .Ok(()) => {}
+            .Err(e) => return .Err("frame ${at.to_u64()}: ${e}"),
+        }
+        let keep_tex = same && !images.is_empty() && tex.len() == it.scene.tex.len() + 1
+        if keep_tex {
+            let j = 0u64
+            while j < it.scene.tex.len() {
+                if !bob.text.is(tex[j], it.scene.tex[j]) { keep_tex = false }
+                j += 1
+            }
+            if keep_tex && !bob.text.is(tex[it.scene.tex.len()], it.scene.world.hdri) { keep_tex = false }
+        }
+        if keep_tex {
+            it.scene.tex = tex
+            it.scene.images = images
+        }
+    }
+    if it.scene.render.threads == 0 {
+        // The OS CPU count needs std.os.Libc (ffi); the Rattle fallback is 4.
+        it.scene.render.threads = 4
+    }
+    if it.scene.render.threads > 256 {
+        it.scene.render.threads = 256
+    }
+    if std.u64.saturating_mul(it.scene.render.width, it.scene.render.height) > 33554432 {
+        return .Err("render: size is at most 8192x4096 pixels in all".clone())
+    }
+    if it.scene.render.spp > 65536 {
+        return .Err("render: spp is at most 65536".clone())
+    }
+    load_images(mut it.scene)
+}
+
+// ------------------------------------------------------------------ rendering
+
+/// Renders the scene as one of the moments of a frame, which `sum` adds up until the `last`.
+fn render_image(sc: bob.lang.Scene, o: Opts, mut sum: Vec<Vec<f32>>, moment: u64, last: bool, mut held: bob.lang.Held) -> bob.render.Image needs { std.sys.Clock } {
+    // Renders show every finished part. Parts that only fed another
+    // part (helpers) are left out, unless --scene asks for everything.
+    let all: Vec<bob.mesh.Mesh> = Vec.new()
+    let i = 0u64
+    while i < sc.parts.len() {
+        if o.scene || sc_shown(sc, sc.parts[i].0) {
+            all.push(sc.parts[i].1.clone())
+        }
+        i += 1
+    }
+    if all.is_empty() {
+        let j = 0u64
+        while j < sc.parts.len() {
+            all.push(sc.parts[j].1.clone())
+            j += 1
+        }
+    }
+    let t0 = std.sys.Clock.now()
+    render_now(sc, all, mut sum, t0, moment, last, mut held)
+}
+
+/// Renders frame `k` of `n` (evaluating the script again for it when there are several) and
+/// writes it to every picture and video the command line names; gives the render's statistics.
+fn render_frame(mut it: bob.lang.Interp, src: str, o: Opts, k: u64, n: u64, fps: u64, mut written: Vec<str>) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    prepare_frame(mut it, src, o, k.to_f64(), n, fps, n > 1)?
+    // With shutter=, the frame is the mean of moments spread over the time that the shutter is open.
+    let open = fmin(it.scene.render.shutter, 1.0)
+    let moments = if open > 0.0 {
+        let m0 = it.scene.render.spp / 2
+        let m1 = if m0 < 1 { 1u64 } else { m0 }
+        if m1 > 32 { 32u64 } else { m1 }
+    } else {
+        1u64
+    }
+    let sum: Vec<Vec<f32>> = Vec.new()
+    let j = 0u64
+    loop {
+        if moments > 1 {
+            prepare_frame(mut it, src, o, open * (j.to_f64() + 0.5) / moments.to_f64() + k.to_f64(), n, fps, true)?
+            it.scene.render.spp = (it.scene.render.spp + moments - 1) / moments
+        }
+        j += 1
+        let img = render_image(it.scene, o, mut sum, j - 1, j == moments, mut it.held)
+        if j == moments {
+            return write_frame(img, o, k, n, fps, mut written)
+        }
+    }
+}
+
+/// Writes the picture of frame `k` to every file the command line names; gives its statistics.
+fn write_frame(img: bob.render.Image, o: Opts, k: u64, n: u64, fps: u64, mut written: Vec<str>) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio } {
+    for path in o.renders {
+        let w = img.w
+        let h = img.h
+        let f = bob.text.st(path)
+        let d: Vec<u8> = if ends_with_ci(path, ".y4m") {
+            bob.export.y4m(w, h, fps, img.rgb, k == 0)
+        } else if ends_with_ci(path, ".gif") {
+            let dd = bob.export.gif(w, h, fps, img.rgb, k)
+            if k + 1 == n {
+                dd.push(59u8)
+            }
+            dd
+        } else {
+            if n > 1 {
+                f = numbered(path, k)
+            }
+            if img.a.is_empty() {
+                bob.export.png(w, h, 3, img.rgb)
+            } else {
+                // Transparent: RGBA with straight (unpremultiplied) alpha.
+                let q: Vec<u8> = Vec.with_capacity(img.a.len() * 4)
+                let i = 0u64
+                while i < img.a.len() {
+                    let j = 0u64
+                    while j < 3 {
+                        q.push(img.rgb[i * 3 + j])
+                        j += 1
+                    }
+                    q.push(img.a[i])
+                    i += 1
+                }
+                bob.export.png(w, h, 4, q)
+            }
+        }
+        // A video grows a frame at a time; a picture is a file of its own.
+        let own = !bob.text.is(f, path)
+        put_file(f, d, k > 0 && !own)?
+        if k == 0 || own {
+            written.push(f.clone())
+        }
+    }
+    if n > 1 && !o.quiet && !o.json {
+        let s = "frame "
+        bob.text.put_u64(mut s, k + 1)
+        s.push("/")
+        bob.text.put_u64(mut s, n)
+        s.push("\n")
+        say(s)
+    }
+    .Ok(bob.text.st(img.stats))
+}
+
+// ------------------------------------------------------------------ film
+
+/// The part of `sc` named `name`, cloned.
+fn scene_part(sc: bob.lang.Scene, name: str) -> Option<bob.mesh.Mesh> {
+    let i = 0u64
+    while i < sc.parts.len() {
+        if bob.text.is(sc.parts[i].0, name) {
+            return .Some(sc.parts[i].1.clone())
+        }
+        i += 1
+    }
+    .None
+}
+
+/// How many frames a clip has.
+fn clip_frames(c: bob.lang.Clip, fps: f64) -> u64 {
+    let v = std.f64.round(c.secs * fps)
+    if v < 1.0 { 1u64 } else { v.to_u64() }
+}
+
+/// Runs the script for each of the `n` frames, and for the one after them, where a loop starts over.
+/// Gives how each part moves, for the GLB, and last how the camera does.
+fn film(mut it: bob.lang.Interp, parts: Vec<(str, bob.mesh.Mesh)>, src: str, o: Opts, n: u64, fps: u64) -> Result<(Vec<bob.export.Take>, Vec<bob.lang.Clip>), str> needs { std.sys.Fs } {
+    let takes: Vec<bob.export.Take> = Vec.new()
+    let nt = parts.len() + 1
+    let i = 0u64
+    while i < nt {
+        let nm = if i < parts.len() { parts[i].0.clone() } else { "" }
+        takes.push(make_take(nm))
+        i += 1
+    }
+    let pi = 0u64
+    while pi < parts.len() && pi < takes.len() {
+        let nm = parts[pi].0.clone()
+        let bopt = parts[pi].1.mat.bind()
+        match bopt {
+            .Some(b) => {
+                if b.mark == bob.rig.mark(parts[pi].1.verts, 0u64) {
+                    let rest0 = parts[pi].1.clone()
+                    bob.uv.Mesh.hold(mut rest0)
+                    let rl_n = bind_rest_len(b)
+                    let lim = if rest0.verts.len() < rl_n { rest0.verts.len() } else { rl_n }
+                    let k = 0u64
+                    while k < lim {
+                        rest0.verts[k] = bind_rest_p(b, k)
+                        k += 1
+                    }
+                    bob.uv.Mesh.drape(mut rest0, .None)
+                    takes[pi].rest = rest0
+                } else {
+                    lang_once(mut it.scene.warn, "${nm}: changed after bind(), so the GLB has it as a still; bind last")
+                }
+            }
+            .None => {}
+        }
+        pi += 1
+    }
+    let bad: Result<(), str> = .Ok(())
+    let still = ""
+    let k = 0u64
+    let scene = bob.lang.Scene.new()
+    std.mem.swap(mut scene, mut it.scene)
+    let spans = std.mem.take(mut scene.clips)
+    let named = !spans.is_empty()
+    if !named {
+        spans.push(bob.lang.Clip.new("", 0.0, false))
+    }
+    let c = 0u64
+    while c < spans.len() {
+        let last = if named {
+            clip_frames(spans[c], fps.to_f64())
+        } else if n < 2 {
+            0u64
+        } else {
+            n
+        }
+        spans[c].at = k
+        spans[c].n = last + 1
+        it.pick = if named { c + 1 } else { 0 }
+        let f = 0u64
+        while f < last + 1 {
+            if k > 0 || named {
+                match eval_loaded(mut it, src, o, f.to_f64(), n, fps) {
+                    .Ok(()) => {}
+                    .Err(e) => {
+                        if f < last { bad = .Err("frame ${f}: ${e}") }
+                    }
+                }
+            }
+            let stop = false
+            match bad {
+                .Err(_) => stop = true,
+                .Ok(()) => {}
+            }
+            if stop { break }
+            let first = k == 0u64
+            let ti = 0u64
+            while ti < takes.len() {
+                let tname = takes[ti].name.clone()
+                let part: Option<bob.mesh.Mesh> = if first {
+                    scene_part(scene, tname)
+                } else {
+                    scene_part(it.scene, tname)
+                }
+                if !takes[ti].rest.verts.is_empty() {
+                    let bopt2: Option<bob.rig.Bind> = Option.None
+                    match part {
+                        .Some(pm) => bopt2 = pm.mat.bind(),
+                        .None => {}
+                    }
+                    let pv: Option<bob.lang.Value> = .None
+                    match bopt2 {
+                        .Some(b) => {
+                            let same_rig = k == 0 || bob.rig.alike(b.rig, takes[ti].poses[0])
+                            if same_rig { pv = .Some(b.rig.clone()) }
+                        }
+                        .None => {}
+                    }
+                    let p = match pv {
+                        .Some(v) => v,
+                        .None => takes[ti].poses[k - 1].clone(),
+                    }
+                    takes[ti].poses.push(p)
+                    takes[ti].key = bob.rig.key(takes[ti].poses[k], takes[ti].key, true)
+                } else if takes[ti].path.len() == k {
+                    let mm: Option<bob.anim.Moved> = if ti < parts.len() {
+                        match part {
+                            .Some(pm) => bob.anim.motion(parts[ti].1.verts, pm.verts),
+                            .None => .None,
+                        }
+                    } else {
+                        let cam = if first { scene.camera } else { it.scene.camera }
+                        .Some(bob.export.seen(cam))
+                    }
+                    match mm {
+                        .Some(mo) => {
+                            // The key of what moves without bones is whether it does.
+                            let moved = true
+                            if takes[ti].path.len() > 0 {
+                                if takes[ti].path[0].same(mo) { moved = false }
+                            }
+                            if moved { takes[ti].key = takes[ti].key | 1u64 }
+                            takes[ti].path.push(mo)
+                        }
+                        .None => {
+                            // The frame after the last may be past the end of the script's motion.
+                            if f == last && f > 0 {
+                                let prev = takes[ti].path[k - 1]
+                                takes[ti].path.push(prev)
+                            } else {
+                                still.push(" ")
+                                still.push(tname)
+                            }
+                        }
+                    }
+                }
+                ti += 1
+            }
+            let sp = if first { scene.speed } else { it.scene.speed }
+            spans[c].speed = sp
+            k += 1
+            f += 1
+        }
+        c += 1
+    }
+    it.pick = 0
+    std.mem.swap(mut scene, mut it.scene)
+    let ti2 = 0u64
+    while ti2 < takes.len() {
+        if takes[ti2].path.len() < k || takes[ti2].key == 0 {
+            takes[ti2].path.clear()
+        }
+        ti2 += 1
+    }
+    if !still.is_empty() && k > 1 {
+        lang_once(mut it.scene.warn, "the GLB has these as stills, for their shape changes over the frames:${still}")
+    }
+    match bad {
+        .Ok(()) => .Ok((takes, spans)),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// The GLB of `parts` with the clip of the `n` frames, or with those that the script names.
+fn animated(mut it: bob.lang.Interp, parts: Vec<(str, bob.mesh.Mesh)>, src: str, o: Opts, n: u64, fps: u64) -> Result<Vec<u8>, str> needs { std.sys.Fs } {
+    let res = film(mut it, parts.clone(), src, o, n, fps)?
+    let takes = res.0
+    let spans = res.1
+    let data = export_glb(parts, it.scene, takes, mut spans, fps)
+    let ci = 0u64
+    while ci < spans.len() {
+        if !spans[ci].name.is_empty() {
+            let line = "clip "
+            line.push(spans[ci].name.clone())
+            line.push(": ")
+            put_g(mut line, (spans[ci].n - 1).to_f64() / fps.to_f64(), false)
+            if spans[ci].loops {
+                line.push(" s, repeats, ")
+            } else {
+                line.push(" s, ")
+            }
+            bob.text.put_fixed(mut line, spans[ci].speed, 2)
+            line.push(" m/s")
+            it.scene.log.push(line)
+        }
+        if spans[ci].open >= 0.002 {
+            let cn = spans[ci].name.clone()
+            lang_once(mut it.scene.warn, "clip ${cn} does not end as it starts: end it on its first pose, or tell clips(once=[\"${cn}\"])")
+        }
+        ci += 1
+    }
+    // Another file has the clips too.
+    if spans.len() > 0 && !spans[0].name.is_empty() {
+        std.mem.swap(mut it.scene.clips, mut spans)
+    }
+    .Ok(data)
+}
+
+/// Warns of the shown parts that are not among the `chosen` ones, which --out writes.
+fn left_out(mut sc: bob.lang.Scene, chosen: Vec<(str, bob.mesh.Mesh)>) {
+    let left = "--out left out"
+    let n = 0u64
+    let i = 0u64
+    while i < sc.parts.len() {
+        let pn = sc.parts[i].0.clone()
+        if sc_shown(sc, pn) {
+            let in_chosen = false
+            let j = 0u64
+            while j < chosen.len() {
+                if bob.text.is(chosen[j].0, pn) { in_chosen = true; break }
+                j += 1
+            }
+            if !in_chosen {
+                n += 1
+                if n < 4 {
+                    left.push(" ")
+                    left.push(pn)
+                } else if n == 4 {
+                    left.push(" ...")
+                }
+            }
+        }
+        i += 1
+    }
+    if n > 0 {
+        left.push(": add --scene to write all parts")
+        sc.warn.push(left)
+    }
+}
+
+// ------------------------------------------------------------------ numbers and parts
+
+fn put_jn(mut out: str, x: f64) {
+    if std.f64.is_finite(x) {
+        bob.text.put_f64(mut out, x)
+    } else {
+        out.push("null")
+    }
+}
+
+/// A number for JSON: exact with .1, else 4 significant digits written as briefly as they
+/// read back, and nearly zero as 0; a non-finite number is null.
+fn put_g(mut out: str, x: f64, full: bool) {
+    if full || !std.f64.is_finite(x) {
+        put_jn(mut out, x)
+        return
+    }
+    let a = std.f64.abs(x)
+    if a < 1e-9 {
+        out.push("0")
+        return
+    }
+    let y = a
+    let d = 3u64
+    while y >= 10.0 && d > 0 {
+        y = y / 10.0
+        d -= 1
+    }
+    while y < 1.0 && d < 15 {
+        y = y * 10.0
+        d += 1
+    }
+    let t = fixed_text(x, d)
+    match bob.num.parse_f64(t) {
+        .Some(v) => bob.text.put_f64(mut out, v),
+        .None => bob.text.put_f64(mut out, x),
+    }
+}
+
+/// `[x,y,z]`, exact with `full`.
+fn jv(p: bob.math.V3, full: bool) -> str {
+    let s = "["
+    put_g(mut s, p.x, full)
+    s.push(",")
+    put_g(mut s, p.y, full)
+    s.push(",")
+    put_g(mut s, p.z, full)
+    s.push("]")
+    s
+}
+
+/// A part's checks as JSON and as a text line. Compact JSON leaves out what is plain
+/// (vertex and triangle counts, area, the default material, one component, genus 0, zero leak
+/// counts); `full` keeps every field, exact.
+pub fn part_json(name: str, m: bob.mesh.Mesh, full: bool, file: bool) -> (str, str) {
+    let r = bob.mesh.report(m)
+    // A script warns of an empty part itself.
+    let wt = r.watertight && !(file && m.faces.is_empty())
+    let bb = m.bbox()
+    let lo = bb.0
+    let hi = bb.1
+    let js = ""
+    bob.text.put_quoted(mut js, name, true)
+    js.push(":{\"faces\":")
+    bob.text.put_u64(mut js, r.faces)
+    js.push(",\"watertight\":")
+    bob.text.put_bool(mut js, wt)
+    if full || r.shells != 1 {
+        js.push(",\"components\":")
+        bob.text.put_u64(mut js, r.shells)
+    }
+    if full || r.genus != 0 {
+        js.push(",\"genus\":")
+        bob.text.put_i64(mut js, r.genus)
+    }
+    js.push(",\"volume\":")
+    put_g(mut js, r.volume, full)
+    js.push(",\"bbox_min\":")
+    js.push(jv(lo, full))
+    js.push(",\"bbox_max\":")
+    js.push(jv(hi, full))
+    if full {
+        js.push(",\"verts\":")
+        bob.text.put_u64(mut js, r.verts)
+        js.push(",\"tris\":")
+        bob.text.put_u64(mut js, r.tris)
+        js.push(",\"surface_area\":")
+        put_g(mut js, r.area, true)
+    }
+    if full || !bob.text.is(m.mat.name, "default") {
+        js.push(",\"material\":")
+        bob.text.put_quoted(mut js, m.mat.name, true)
+    }
+    if full || !wt {
+        js.push(",\"boundary_edges\":")
+        bob.text.put_u64(mut js, r.boundary_edges)
+        js.push(",\"non_manifold_edges\":")
+        bob.text.put_u64(mut js, r.nonmanifold_edges)
+    }
+    if !wt {
+        js.push(",\"open_at\":")
+        js.push(jv(r.open_at, full))
+    }
+    js.push("}")
+    let text = "- "
+    text.push(name)
+    text.push(": V=")
+    bob.text.put_u64(mut text, r.verts)
+    text.push(" F=")
+    bob.text.put_u64(mut text, r.faces)
+    text.push(" WT=")
+    if wt { text.push("ok") } else { text.push("NO") }
+    text.push(" NM=")
+    bob.text.put_u64(mut text, r.nonmanifold_edges)
+    text.push(" B=")
+    bob.text.put_u64(mut text, r.boundary_edges)
+    text.push(" g=")
+    bob.text.put_i64(mut text, r.genus)
+    text.push(" vol=")
+    put_g(mut text, r.volume, false)
+    text.push(" bbox=[")
+    bob.text.put_fixed(mut text, lo.x, 2)
+    text.push(",")
+    bob.text.put_fixed(mut text, lo.y, 2)
+    text.push(",")
+    bob.text.put_fixed(mut text, lo.z, 2)
+    text.push("]..[")
+    bob.text.put_fixed(mut text, hi.x, 2)
+    text.push(",")
+    bob.text.put_fixed(mut text, hi.y, 2)
+    text.push(",")
+    bob.text.put_fixed(mut text, hi.z, 2)
+    text.push("]")
+    (js, text)
+}
+
+/// A part in the text report.
+struct Line {
+    name: str,
+    /// The length of the name's stem and its number, for a name like leaf_12.
+    num: Option<(u64, u64)>,
+    checks: str,
+    lo: bob.math.V3,
+    hi: bob.math.V3,
+}
+
+fn line_of(name: str, m: bob.mesh.Mesh) -> Line {
+    let r = bob.mesh.report(m)
+    let bb = m.bbox()
+    let lo = bb.0
+    let hi = bb.1
+    let checks = ": F="
+    bob.text.put_u64(mut checks, r.faces)
+    checks.push(" WT=")
+    if r.watertight { checks.push("ok") } else { checks.push("NO") }
+    if r.shells != 1 {
+        checks.push(" pieces=")
+        bob.text.put_u64(mut checks, r.shells)
+    }
+    if r.genus != 0 {
+        checks.push(" g=")
+        bob.text.put_i64(mut checks, r.genus)
+    }
+    if !r.watertight {
+        checks.push(" NM=")
+        bob.text.put_u64(mut checks, r.nonmanifold_edges)
+        checks.push(" B=")
+        bob.text.put_u64(mut checks, r.boundary_edges)
+        checks.push(" open_at=")
+        checks.push(jv(r.open_at, false))
+    }
+    checks.push(" vol=")
+    put_g(mut checks, r.volume, false)
+    checks.push(" bbox=")
+    let k = name.len()
+    while k > 0 && is_digit(name.byte(k - 1)) {
+        k -= 1
+    }
+    let num: Option<(u64, u64)> = .None
+    if k > 1 && k < name.len() && name.byte(k - 1) == 95u8 {
+        match bob.text.parse_usize(name[k..name.len()]) {
+            .Some(n) => num = .Some((k, n)),
+            .None => {}
+        }
+    }
+    Line { name: name.clone(), num: num, checks: checks, lo: lo, hi: hi }
+}
+
+/// The parts, a line each; a run of 3 or more numbered ones with the same checks is one line,
+/// leaf_0..93, with the box of all.
+fn say_parts(ls: Vec<Line>) needs { std.sys.Stdio } {
+    let i = 0u64
+    while i < ls.len() {
+        let printed = false
+        let first = 0u64
+        let k = 0u64
+        let n = 1u64
+        let lo = ls[i].lo
+        let hi = ls[i].hi
+        let vary = ""
+        let has_num = match ls[i].num {
+            .Some(t) => { first = t.1; k = t.0; true }
+            .None => false,
+        }
+        if has_num {
+            while i + n < ls.len() {
+                let b = ls[i + n]
+                let same_num = match b.num {
+                    .Some(q) => q.0 == k && q.1 == first + n,
+                    .None => false,
+                }
+                if !same_num || !bob.text.is(b.name[0..k], ls[i].name[0..k]) || !bob.text.is(b.checks, ls[i].checks) {
+                    break
+                }
+                if b.hi.sub(b.lo).sub(ls[i].hi.sub(ls[i].lo)).len() > 1e-6 * (b.lo.len() + b.hi.len()) {
+                    vary = " sizes vary"
+                }
+                lo = lo.min(b.lo)
+                hi = hi.max(b.hi)
+                n += 1
+            }
+            if n >= 3 {
+                let s = "- "
+                s.push(ls[i].name.clone())
+                s.push("..")
+                bob.text.put_u64(mut s, first + n - 1)
+                s.push(ls[i].checks.clone())
+                s.push(jv(lo, false))
+                s.push("..")
+                s.push(jv(hi, false))
+                s.push(vary)
+                s.push("\n")
+                say(s)
+                i += n
+                printed = true
+            }
+        }
+        if !printed {
+            let s = "- "
+            s.push(ls[i].name.clone())
+            s.push(ls[i].checks.clone())
+            s.push(jv(ls[i].lo, false))
+            s.push("..")
+            s.push(jv(ls[i].hi, false))
+            s.push("\n")
+            say(s)
+            i += 1
+        }
+    }
+}
+
+// ------------------------------------------------------------------ eval command
+
+/// Runs the script `src` read from `o.script`. `tag` goes first in its JSON line (a batch names
+/// the script there).
+pub fn cmd_eval(o: Opts, src: Result<str, str>, tag: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let it = bob.lang.Interp.new()
+    eval_with(mut it, o, src, tag)
+}
+
+fn has_glb_out(o: Opts) -> bool {
+    let i = 0u64
+    while i < o.outs.len() {
+        if ends_with_ci(o.outs[i], ".glb") { return true }
+        i += 1
+    }
+    false
+}
+
+fn list_json(key: str, xs: Vec<str>, full: bool) -> str {
+    if xs.is_empty() && !full { return "" }
+    let l = ",\""
+    l.push(key)
+    l.push("\":[")
+    let i = 0u64
+    while i < xs.len() {
+        if i > 0 { l.push(",") }
+        bob.text.put_quoted(mut l, xs[i], true)
+        i += 1
+    }
+    l.push("]")
+    l
+}
+
+fn vis_json(sc: bob.lang.Scene) -> str {
+    let vis = bob.render.visibility(sc)
+    let s = ",\"visibility\":{\"width\":"
+    bob.text.put_u64(mut s, vis.w)
+    s.push(",\"height\":")
+    bob.text.put_u64(mut s, vis.h)
+    s.push(",\"parts\":{")
+    let i = 0u64
+    while i < sc.parts.len() && i < vis.pixels.len() {
+        if i > 0 { s.push(",") }
+        bob.text.put_quoted(mut s, sc.parts[i].0, true)
+        s.push(":{\"visible_pixels\":")
+        bob.text.put_u64(mut s, vis.pixels[i])
+        s.push(",\"visible_bbox_px\":")
+        if i < vis.bbox.len() {
+            match vis.bbox[i] {
+                .Some(b) => {
+                    s.push("[")
+                    bob.text.put_u64(mut s, b[0])
+                    s.push(",")
+                    bob.text.put_u64(mut s, b[1])
+                    s.push(",")
+                    bob.text.put_u64(mut s, b[2])
+                    s.push(",")
+                    bob.text.put_u64(mut s, b[3])
+                    s.push("]")
+                }
+                .None => s.push("null"),
+            }
+        } else {
+            s.push("null")
+        }
+        s.push("}")
+        i += 1
+    }
+    s.push("}}")
+    s
+}
+
+fn elapsed_ms(t0: u64) -> f64 needs { std.sys.Clock } {
+    (std.sys.Clock.now() - t0).to_f64() / 1000000.0
+}
+
+fn elapsed_s(t0: u64) -> f64 needs { std.sys.Clock } {
+    (std.sys.Clock.now() - t0).to_f64() / 1000000000.0
+}
+
+fn eval_with(mut it: bob.lang.Interp, o: Opts, src: Result<str, str>, tag: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    let source = match src {
+        .Ok(s) => s.clone(),
+        .Err(e) => return .Err(e.clone()),
+    }
+    let fps0 = if o.fps > 0 { o.fps } else { 30u64 }
+    let frames_in = if o.frames > 1 { o.frames } else { 1u64 }
+    let res = eval_loaded(mut it, source, o, 0.0, frames_in, fps0)
+    let t_eval = elapsed_ms(t0)
+    match res {
+        .Err(e) => {
+            if o.json {
+                let ms = ""
+                if o.full {
+                    ms = ",\"elapsed_ms\":"
+                    put_jn(mut ms, t_eval)
+                }
+                let s = "{"
+                s.push(tag)
+                s.push("\"ok\":false,\"error\":")
+                bob.text.put_quoted(mut s, e, true)
+                s.push(ms)
+                s.push("}\n")
+                say(s)
+            } else {
+                complain(e)
+            }
+            return .Err("")
+        }
+        .Ok(()) => {}
+    }
+    let n = if o.frames > 0 { o.frames } else { it.scene.render.frames.to_u64() }
+    let fps = if o.fps > 0 { o.fps } else { it.scene.render.fps.to_u64() }
+    if o.frames == 0 && !it.scene.clips.is_empty() {
+        let sum = 0u64
+        let ci = 0u64
+        while ci < it.scene.clips.len() {
+            sum += clip_frames(it.scene.clips[ci], fps.to_f64())
+            ci += 1
+        }
+        n = sum
+    }
+    if n < 1 || n > 10000 || fps < 1 || fps > 1000 {
+        return .Err("frames must be 1 to 10000 and fps 1 to 1000".clone())
+    }
+    // Which parts to export.
+    // The parts bound to a skeleton go out together, body, eyes and clothes, in place of the last part.
+    let chosen: Vec<(str, bob.mesh.Mesh)> = Vec.new()
+    let bound = false
+    let bi = 0u64
+    while bi < it.scene.parts.len() {
+        let nm = it.scene.parts[bi].0.clone()
+        if it.scene.parts[bi].1.mat.bind().is_some() && sc_shown(it.scene, nm) {
+            bound = true
+            break
+        }
+        bi += 1
+    }
+    if o.scene || bound {
+        let si = 0u64
+        while si < it.scene.parts.len() {
+            let nm = it.scene.parts[si].0.clone()
+            if o.scene || (it.scene.parts[si].1.mat.bind().is_some() && sc_shown(it.scene, nm)) {
+                chosen.push((nm, it.scene.parts[si].1.clone()))
+            }
+            si += 1
+        }
+    } else if !it.scene.last.is_empty() {
+        let lastname = it.scene.last.clone()
+        match scene_part(it.scene, lastname) {
+            .Some(m) => chosen.push((lastname, m)),
+            .None => {}
+        }
+    }
+    let written: Vec<str> = Vec.new()
+    for path in o.outs {
+        let fmt = if !o.format.is_empty() {
+            o.format.clone()
+        } else if is_stl(path) {
+            "stl".clone()
+        } else if is_obj(path) {
+            "obj".clone()
+        } else if ends_with_ci(path, ".glb") {
+            "glb".clone()
+        } else if ends_with_ci(path, ".3mf") {
+            "3mf".clone()
+        } else {
+            return .Err("unsupported output format: ${path}")
+        }
+        let data: Vec<u8> = if bob.text.is(fmt, "stl") {
+            export_stl(chosen)
+        } else if bob.text.is(fmt, "obj") {
+            export_obj(chosen)
+        } else if bob.text.is(fmt, "3mf") {
+            match export_mf3(chosen, it.scene.units) {
+                .Ok(d) => d,
+                .Err(e) => return .Err(e),
+            }
+        } else {
+            if sc_uv_maps(it.scene) {
+                load_images(mut it.scene)?
+            }
+            animated(mut it, chosen, source, o, n, fps)?
+        }
+        write_file(path, data)?
+        written.push(bob.text.st(path))
+    }
+    if !o.scene && !o.outs.is_empty() {
+        left_out(mut it.scene, chosen)
+    }
+    // The report is about frame 0, the one that --out writes, so it comes before the renders.
+    let spent0 = elapsed_s(t0)
+    let found = std.mem.take(mut it.scene.warn)
+    let log = std.mem.take(mut it.scene.log)
+    let warns = if o.quiet { found.clone() } else { bob.lang.warnings(it.scene, found) }
+    if sc_has_coat_map(it.scene) && has_glb_out(o) {
+        warns.push("GLB export omits clearcoat_tex (CPU render only)".clone())
+    }
+    let pj = ""
+    let lines: Vec<Line> = Vec.new()
+    let pi = 0u64
+    while pi < it.scene.parts.len() {
+        let nm = it.scene.parts[pi].0.clone()
+        if o.quiet {
+            // Only what went wrong while building and writing.
+        } else if o.json {
+            bob.text.put_sep(mut pj)
+            let pair = part_json(nm, it.scene.parts[pi].1, o.full, false)
+            pj.push(pair.0)
+        } else {
+            lines.push(line_of(nm, it.scene.parts[pi].1))
+        }
+        pi += 1
+    }
+    let t1 = std.sys.Clock.now()
+    if n > 1 && !o.renders.is_empty() {
+        // The box round all the film shows, from a few of its frames.
+        let held = bob.lang.Held.new()
+        // The highest that all of it is above in one of them.
+        let top = -1e300
+        let j = 0u64
+        let m = if n < 9 { n } else { 9u64 } - 1
+        while j <= m {
+            // An error is told when its frame is rendered.
+            let arg = ((n - 1) * j / m).to_f64()
+            let _ = eval_loaded(mut it, source, o, arg, n, fps)
+            let low = 1e300
+            let qi = 0u64
+            while qi < it.scene.parts.len() {
+                let nm = it.scene.parts[qi].0.clone()
+                if o.scene || sc_shown(it.scene, nm) {
+                    let bb = it.scene.parts[qi].1.bbox()
+                    low = fmin(low, bb.0.z)
+                    held.lo = held.lo.min(bb.0)
+                    held.hi = held.hi.max(bb.1)
+                }
+                qi += 1
+            }
+            top = fmax(top, low)
+            j += 1
+        }
+        // Who stands on z = 0 and only at times goes a little lower, as with the tip of a sword, keeps
+        // the ground there.
+        let h = held.hi.z - held.lo.z
+        if held.lo.z > h * -0.1 && top > h * -1e-3 {
+            held.lo.z = fmax(held.lo.z, fmin(top, 0.0))
+        }
+        it.held = held
+    }
+    let render_stats = ""
+    let k = 0u64
+    while k < n && !o.renders.is_empty() {
+        render_stats = render_frame(mut it, source, o, k, n, fps, mut written)?
+        k += 1
+    }
+    let spent = spent0 + elapsed_s(t1)
+    let total = spent * 1000.0
+    if o.quiet {
+        let wi = 0u64
+        while wi < warns.len() {
+            complain_as("warning: ", warns[wi])
+            wi += 1
+        }
+        return .Ok(())
+    }
+    if o.json {
+        let head = if o.full {
+            let h = ""
+            put_jn(mut h, total)
+            h.push(",\"eval_ms\":")
+            put_jn(mut h, t_eval)
+            h
+        } else {
+            fixed_text(total, 0)
+        }
+        let lights = if o.full || !it.scene.lights.is_empty() {
+            let l = ",\"lights\":"
+            bob.text.put_u64(mut l, it.scene.lights.len())
+            l
+        } else {
+            ""
+        }
+        let rs = if render_stats.is_empty() && !o.full {
+            ""
+        } else {
+            let r = ",\"render\":"
+            bob.text.put_quoted(mut r, render_stats, true)
+            r
+        }
+        let vj = if o.visibility { vis_json(it.scene) } else { "" }
+        let out = "{"
+        out.push(tag)
+        out.push("\"ok\":true,\"elapsed_ms\":")
+        out.push(head)
+        out.push(",\"parts\":{")
+        out.push(pj)
+        out.push("}")
+        out.push(lights)
+        out.push(list_json("warnings", warns, o.full))
+        out.push(list_json("log", log, o.full))
+        out.push(list_json("written", written, o.full))
+        out.push(vj)
+        out.push(rs)
+        out.push("}\n")
+        say(out)
+    } else {
+        let wi = 0u64
+        while wi < warns.len() {
+            complain_as("warning: ", warns[wi])
+            wi += 1
+        }
+        let head = "OK ["
+        bob.text.put_fixed(mut head, total, 2)
+        head.push("ms] parts=")
+        bob.text.put_u64(mut head, it.scene.parts.len())
+        head.push("\n")
+        say(head)
+        say_parts(lines)
+        let li = 0u64
+        while li < log.len() {
+            let l = log[li].clone()
+            l.push("\n")
+            say(l)
+            li += 1
+        }
+        if !render_stats.is_empty() {
+            let r = render_stats.clone()
+            r.push("\n")
+            say(r)
+        }
+        let wi2 = 0u64
+        while wi2 < written.len() {
+            say("wrote ${written[wi2]}\n")
+            wi2 += 1
+        }
+    }
+    .Ok(())
+}
+
+// ------------------------------------------------------------------ mesh files
+
+/// The little-endian word at `i`, or 0 where the bytes run out.
+fn read_u32(b: Vec<u8>, i: u64) -> u32 {
+    if i >= b.len() || b.len() - i < 4 {
+        return 0u32
+    }
+    b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24)
+}
+
+/// Whitespace-separated words, owned.
+fn split_words(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i = 0u64
+    while i < s.len() {
+        while i < s.len() && s.byte(i) <= 32u8 { i += 1 }
+        let start = i
+        while i < s.len() && s.byte(i) > 32u8 { i += 1 }
+        if i > start {
+            out.push(s[start..i].clone())
+        }
+    }
+    out
+}
+
+/// The first three numbers among the words of a line of a mesh file after the first, 0 for those it
+/// doesn't have, and how many it has.
+fn line_point(line: str) -> (bob.math.V3, u64) {
+    let xs: [f64; 3] = [0.0, 0.0, 0.0]
+    let n = 0u64
+    let toks = split_words(line)
+    let ti = 1u64
+    while ti < toks.len() {
+        match bob.num.parse_f64(toks[ti]) {
+            .Some(v) => {
+                if n < 3 { xs[n] = v }
+                n += 1
+            }
+            .None => {}
+        }
+        ti += 1
+    }
+    (bob.math.v3(xs[0], xs[1], xs[2]), n)
+}
+
+/// The corners in the `f` line of an OBJ file that has `n` vertices so far, or, with `k` 1, `n` UVs.
+fn line_face(line: str, n: u64, k: u64) -> Vec<u32> {
+    let f: Vec<u32> = Vec.new()
+    let toks = split_words(line)
+    let ti = 1u64
+    while ti < toks.len() {
+        let parts = toks[ti].split("/")
+        if k < parts.len() {
+            match bob.text.parse_i64(parts[k]) {
+                .Some(i) => {
+                    let nn = if n < U32MAX { n } else { U32MAX }
+                    let idx = if i < 0i64 {
+                        std.i64.saturating_add(i, nn.to_i64())
+                    } else {
+                        i - 1
+                    }
+                    if idx >= 0i64 && idx <= 4294967295i64 {
+                        f.push(idx.to_u32())
+                    }
+                }
+                .None => {}
+            }
+        }
+        ti += 1
+    }
+    f
+}
+
+/// An `f32` from its bits, widened; a NaN reads as 0.
+pub fn wide_f32(bits: u32) -> f64 {
+    let x = std.f32.from_bits(bits)
+    if std.f32.is_nan(x) { 0.0 } else { x.to_f64() }
+}
+
+/// UTF-8, with '?' for bytes that are not.
+fn lossy_str(data: Vec<u8>) -> str {
+    let got: Option<str> = try {
+        .Some(std.text.from_utf8(data)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    match got {
+        .Some(s) => s,
+        .None => {
+            let out = ""
+            let i = 0u64
+            while i < data.len() {
+                let c = data[i]
+                if c < 128u8 {
+                    bob.text.put_byte(mut out, c)
+                } else {
+                    out.push("?")
+                }
+                i += 1
+            }
+            out
+        }
+    }
+}
+
+pub fn load_mesh(path: str) -> Result<bob.mesh.Mesh, str> needs { std.sys.Fs } {
+    let data = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { kind, .. } => return .Err("reading ${path}: ${io_err_text(kind)}"),
+    }
+    let m = bob.mesh.Mesh.new()
+    let cut = false
+    let on: Vec<bob.math.V3> = Vec.new()
+    let vt: Vec<bob.math.V3> = Vec.new()
+    let has = false
+    let stl = is_stl(path)
+    let starts_solid = data.len() >= 5 && data[0] == 115u8 && data[1] == 111u8 && data[2] == 108u8 && data[3] == 105u8 && data[4] == 100u8
+    let claimed = read_u32(data, 80).to_u64()
+    if stl && ((data.len() >= 84 && !starts_solid) || (data.len() >= 84 && 84 + 50 * claimed == data.len())) {
+        let avail = (data.len() - 84) / 50
+        let n = if claimed < avail { claimed } else { avail }
+        cut = n < claimed
+        let i = 0u64
+        while i < n {
+            let base = 84 + i * 50 + 12
+            let f: Vec<u32> = Vec.new()
+            let k = 0u64
+            while k < 3 {
+                let o = base + k * 12
+                let x = wide_f32(read_u32(data, o))
+                let y = wide_f32(read_u32(data, o + 4))
+                let z = wide_f32(read_u32(data, o + 8))
+                f.push(m.add_vert(bob.math.v3(x, y, z)))
+                k += 1
+            }
+            m.faces.push(f)
+            i += 1
+        }
+    } else if stl || is_obj(path) {
+        let text = lossy_str(data)
+        let f: Vec<u32> = Vec.new()
+        for line in text.lines() {
+            let ws = split_words(line)
+            let w = if ws.len() > 0 { ws[0].clone() } else { "" }
+            let is_vert = false
+            if stl {
+                is_vert = w.starts_with("vertex")
+            } else {
+                is_vert = bob.text.is(w, "v")
+            }
+            if is_vert {
+                let lp = line_point(line)
+                if lp.1 == 3 || (lp.1 > 3 && !stl) {
+                    let i = m.add_vert(lp.0)
+                    if stl { f.push(i) }
+                }
+            } else if stl && w.starts_with("endloop") {
+                let ff = std.mem.take(mut f)
+                m.faces.push(ff)
+            } else if !stl && bob.text.is(w, "f") {
+                let ff = line_face(line, m.verts.len(), 0)
+                if ff.len() >= 3 {
+                    if !vt.is_empty() {
+                        let g = line_face(line, vt.len(), 1)
+                        if !g.is_empty() { has = true }
+                        bob.uv.face(ff, g, m.verts, vt, mut on)
+                    }
+                    m.faces.push(ff)
+                }
+            } else if !stl && bob.text.is(w, "vt") {
+                let p = line_point(line).0
+                if p.len2() < 1e18 {
+                    vt.push(bob.math.v3(p.x, p.y, 1.0))
+                } else {
+                    vt.push(bob.math.V3.zero())
+                }
+            }
+        }
+        cut = stl && !bob.text.has(text, "endsolid")
+    } else {
+        return .Err("unsupported mesh format: ${path}")
+    }
+    let nv = m.verts.len()
+    let bad = ""
+    if cut {
+        bad = ": the STL file is cut short"
+    } else {
+        let nonfin = false
+        let vi = 0u64
+        while vi < m.verts.len() {
+            let v = m.verts[vi]
+            if !(std.f64.is_finite(v.x) && std.f64.is_finite(v.y) && std.f64.is_finite(v.z)) {
+                nonfin = true
+                break
+            }
+            vi += 1
+        }
+        if nonfin {
+            bad = ": vertex coordinates must be finite numbers"
+        } else {
+            let badface = false
+            let fi = 0u64
+            while fi < m.faces.len() {
+                let fj = 0u64
+                while fj < m.faces[fi].len() {
+                    if m.faces[fi][fj].to_u64() >= nv {
+                        badface = true
+                        break
+                    }
+                    fj += 1
+                }
+                if badface { break }
+                fi += 1
+            }
+            if badface { bad = ": a face refers to a missing vertex" }
+        }
+    }
+    if !bad.is_empty() {
+        let msg = path.clone()
+        msg.push(bad)
+        return .Err(msg)
+    }
+    let bb = m.bbox()
+    let lo = bb.0
+    let hi = bb.1
+    bob.mesh.weld(mut m, 1e-6 * fmax(1.0, hi.sub(lo).len()))
+    if has {
+        m.mat.set(.None, on)
+        // On its triangles, however its faces are cut into them.
+        bob.uv.Mesh.hold(mut m)
+        bob.uv.Mesh.drape(mut m, .None)
+    }
+    .Ok(m)
+}
+
+/// Evaluates the script, reading mesh files it asks for into `it.assets` and rerunning until
+/// every requested mesh is loaded.
+fn eval_loaded(mut it: bob.lang.Interp, src: str, o: Opts, f: f64, n: u64, fps: u64) -> Result<(), str> needs { std.sys.Fs } {
+    let rounds = 0u64
+    let res = eval_at(mut it, src, o, f, n, fps)
+    while !it.missing_assets.is_empty() && rounds < 1000 {
+        let wanted = std.mem.take(mut it.missing_assets)
+        let added = false
+        for item in move wanted {
+            let line = item.1
+            let path = item.0
+            let have = false
+            let i = 0u64
+            while i < it.assets.len() {
+                if bob.text.is(it.assets[i].0, path) {
+                    have = true
+                    break
+                }
+                i += 1
+            }
+            if !have {
+                match load_mesh(path) {
+                    .Ok(mm) => {
+                        it.assets.push((path.clone(), mm))
+                        added = true
+                    }
+                    .Err(e) => {
+                        let msg = "line ${line}: ${e}"
+                        return .Err(msg)
+                    }
+                }
+            }
+        }
+        if !added { break }
+        rounds += 1
+        res = eval_at(mut it, src, o, f, n, fps)
+    }
+    res
+}
+
+// ------------------------------------------------------------------ batch and commands
+
+/// Runs the script, or a batch: `bob eval a.pipe b.pipe --out-dir DIR` runs each script, and
+/// each `--variant` of it, in turn, writing DIR/<stem>.<ext> (DIR/<stem>_<k>.<ext> for variant
+/// k) and a JSON line each. One failing does not stop the rest; any failing exits 1.
+pub fn cmd_run(mut o: Opts) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    run_all(mut o)
+}
+
+pub fn run_all(mut o: Opts) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let batch = o.scripts.len() > 1 || !(o.out_dir.is_empty() && o.exts.is_empty() && o.variants.is_empty())
+    if batch && !(o.outs.is_empty() && o.renders.is_empty()) {
+        return .Err("a batch writes with --out-dir DIR and --ext, not --out".clone())
+    }
+    if batch && !o.format.is_empty() {
+        return .Err("a batch writes with --ext, not --format".clone())
+    }
+    if o.exts.is_empty() && !o.out_dir.is_empty() {
+        o.exts.push("glb".clone())
+    }
+    let vs = std.mem.take(mut o.variants)
+    let scripts = std.mem.take(mut o.scripts)
+    let exts = std.mem.take(mut o.exts)
+    if scripts.is_empty() {
+        scripts.push("-".clone())
+    }
+    let nset = o.sets.len()
+    let r: Result<(), str> = .Ok(())
+    let si = 0u64
+    while si < scripts.len() {
+        let sb = scripts[si].clone()
+        // The file name without its folder and extension.
+        let lo = 0u64
+        let hi = sb.len()
+        let i = 0u64
+        while i < sb.len() {
+            let c = sb.byte(i)
+            if c == 47u8 {
+                lo = i + 1
+                hi = sb.len()
+            } else if c == 46u8 && i > lo {
+                hi = i
+            }
+            i += 1
+        }
+        // Read once: a script from standard input serves every variant.
+        let src = read_script(sb)
+        let k = 0u64
+        while k == 0 || k < vs.len() {
+            let tag = ""
+            if batch {
+                let name = if lo <= hi && hi <= sb.len() && sb.is_char_boundary(lo) && sb.is_char_boundary(hi) {
+                    sb[lo..hi].clone()
+                } else {
+                    "bob".clone()
+                }
+                tag.push("\"script\":")
+                bob.text.put_quoted(mut tag, sb, true)
+                tag.push(",")
+                o.json = true
+                o.quiet = false
+                if o.sets.len() > nset {
+                    o.sets.truncate(nset)
+                }
+                if k < vs.len() {
+                    let v = vs[k].clone()
+                    o.sets.push(v.clone())
+                    name.push("_")
+                    bob.text.put_u64(mut name, k)
+                    tag.push("\"set\":")
+                    bob.text.put_quoted(mut tag, v, true)
+                    tag.push(",")
+                }
+                o.outs.clear()
+                o.renders.clear()
+                let ei = 0u64
+                while ei < exts.len() {
+                    let e = exts[ei].clone()
+                    let p = if o.out_dir.is_empty() {
+                        "${name}.${e}"
+                    } else {
+                        "${o.out_dir}/${name}.${e}"
+                    }
+                    if bob.text.is(e, "png") || bob.text.is(e, "gif") || bob.text.is(e, "y4m") {
+                        o.renders.push(p)
+                    } else {
+                        o.outs.push(p)
+                    }
+                    ei += 1
+                }
+            }
+            o.script = bob.text.st(sb)
+            match cmd_eval(o, src, tag) {
+                .Ok(()) => {}
+                .Err(e) => {
+                    if batch {
+                        say_error(tag, e)
+                        r = .Err("")
+                    } else {
+                        r = .Err(e)
+                    }
+                }
+            }
+            k += 1
+        }
+        si += 1
+    }
+    r
+}
+
+/// Inspect one mesh with the exact diagnostics used by `eval --full`.
+fn inspect_json(args: Vec<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio } {
+    let report: Result<str, str> = .Ok("")
+    if args.len() != 4 {
+        report = .Err("inspect --json needs one STL or OBJ file".clone())
+    } else {
+        let path = args[3].clone()
+        if !is_stl(path) && !is_obj(path) {
+            report = .Err("inspect --json accepts only STL or OBJ files".clone())
+        } else {
+            match load_mesh(path) {
+                .Ok(m) => report = .Ok(part_json(path, m, true, true).0),
+                .Err(e) => report = .Err(e),
+            }
+        }
+    }
+    match report {
+        .Ok(part) => {
+            let s = "{\"ok\":true,\"parts\":{"
+            s.push(part)
+            s.push("}}\n")
+            say(s)
+            .Ok(())
+        }
+        .Err(e) => .Err(e),
+    }
+}
+
+fn real_main(args: Vec<str>) -> Result<(), str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    if args.len() < 2 {
+        let u = usage()
+        u.push("\n")
+        say(u)
+        return .Ok(())
+    }
+    let w = bob.text.which(args[1], "eval render spec version --version -V inspect help --help -h")
+    if w == 0 || w == 1 {
+        let i = 2u64
+        while i < args.len() {
+            if bob.text.is(args[i], "--help") || bob.text.is(args[i], "-h") {
+                let u = usage()
+                u.push("\n")
+                say(u)
+                return .Ok(())
+            }
+            i += 1
+        }
+        let o = parse_opts(args, 2)?
+        if bob.text.is(args[1], "render") && o.renders.is_empty() && o.exts.is_empty() {
+            return .Err("render needs --out FILE.png".clone())
+        }
+        cmd_run(mut o)
+    } else if w == 2 {
+        let t = if args.len() > 2 { args[2].clone() } else { "" }
+        let out = lang_spec_text(t)
+        if out.is_empty() {
+            return .Err("no spec topic '${t}' (see `bob spec`)")
+        }
+        let s = out.clone()
+        s.push("\n")
+        say(s)
+        .Ok(())
+    } else if w == 3 || w == 4 || w == 5 {
+        say("bob ${VERSION}\n${PROJECT_URL}\n")
+        .Ok(())
+    } else if w == 6 && args.len() > 2 && bob.text.is(args[2], "--json") {
+        inspect_json(args)
+    } else if w == 6 {
+        if args.len() < 3 {
+            return .Err("inspect needs a file".clone())
+        }
+        let path = args[2].clone()
+        match load_mesh(path) {
+            .Err(e) => .Err(e),
+            .Ok(m) => {
+                let pair = part_json(path, m, false, true)
+                let t = pair.1
+                t.push("\n")
+                say(t)
+                .Ok(())
+            }
+        }
+    } else if w == 7 || w == 8 || w == 9 {
+        let u = usage()
+        u.push("\n")
+        say(u)
+        .Ok(())
+    } else {
+        let msg = "unknown command '"
+        bob.text.put_u64(mut msg, w)
+        msg.push("' (eval render inspect spec version; --help)")
+        .Err(msg)
+    }
+}
+
+/// The program: `bob <command> ...`; gives the exit status.
+pub fn run() -> u8 needs { std.sys.Host } {
+    // Blood's std.os.args() starts at the first user argument (no argv[0]); the ported
+    // Rattle code expects argv[0] to be the program name at args[0].
+    let args: Vec<str> = Vec.new()
+    args.push("bob")
+    for a in move std.os.args() { args.push(a) }
+    match real_main(args) {
+        .Ok(()) => 0u8,
+        .Err(e) => {
+            let json = false
+            for a in args {
+                if bob.text.is(a, "--json") || bob.text.is(a, "--full") { json = true }
+            }
+            if json {
+                say_error("", e)
+            } else if !e.is_empty() {
+                complain(e)
+            }
+            1u8
+        }
+    }
+}
+
+// ------------------------------------------------------------------ scene queries (bob.lang.Scene fields)
+
+fn ti_zero(t: [u8; 5]) -> bool {
+    t[0] == 0u8 && t[1] == 0u8 && t[2] == 0u8 && t[3] == 0u8 && t[4] == 0u8
+}
+
+fn sc_uv_maps(sc: bob.lang.Scene) -> bool {
+    let i = 0u64
+    while i < sc.parts.len() {
+        if !sc.parts[i].1.mat.uv().is_empty() && !ti_zero(sc.parts[i].1.mat.ti) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+fn sc_has_coat_map(sc: bob.lang.Scene) -> bool {
+    let i = 0u64
+    while i < sc.parts.len() {
+        if sc.parts[i].1.mat.ti[3] > 0u8 { return true }
+        i += 1
+    }
+    sc.render.ground_mat.ti[3] > 0u8
+}
+
+fn sc_shown(sc: bob.lang.Scene, name: str) -> bool {
+    let i = 0u64
+    while i < sc.used.len() {
+        if bob.text.is(sc.used[i], name) { return false }
+        i += 1
+    }
+    true
+}
+
+fn color_map(m: bob.mesh.Material, i: u64) -> bool {
+    m.ti[0].to_u64() == i + 1
+}
+
+fn lang_once(mut warn: Vec<str>, w: str) {
+    let i = 0u64
+    while i < warn.len() {
+        if bob.text.is(warn[i], w) { return }
+        i += 1
+    }
+    warn.push(bob.text.st(w))
+}
+
+// ------------------------------------------------------------------ boundary with other modules
+// Everything that calls bob.lang / bob.export / bob.render / bob.rig / bob.anim goes through
+// the functions below, so that integration fixes live in one place.
+
+fn lang_spec_text(t: str) -> str { bob.lang.spec_text(t) }
+
+fn lang_parse(src: str) -> Result<Vec<bob.lang.Stmt>, str> {
+    bob.lang.parse(src)
+}
+
+fn lang_run(mut it: bob.lang.Interp, prog: Vec<bob.lang.Stmt>) -> Result<(), str> {
+    it.run(prog.clone())
+}
+
+fn lang_assign_parts(st: bob.lang.Stmt) -> Option<(str, bob.lang.Expr, u64)> {
+    match st {
+        .Assign(name, e, line) => .Some((name.clone(), e.clone(), line)),
+        _ => .None,
+    }
+}
+
+fn lang_stmt_assign(st: bob.lang.Stmt) -> Option<(str, u64)> {
+    match st {
+        .Assign(name, _, line) => .Some((name.clone(), line)),
+        _ => .None,
+    }
+}
+
+fn lang_assign_make(name: str, e: bob.lang.Expr, line: u64) -> bob.lang.Stmt {
+    bob.lang.Stmt.Assign(name.clone(), e.clone(), line)
+}
+
+fn make_take(name: str) -> bob.export.Take {
+    bob.export.Take { name: name.clone(), rest: bob.mesh.Mesh.new(), poses: Vec.new(), key: 0u64, path: Vec.new() }
+}
+
+fn bind_rest_len(b: bob.rig.Bind) -> u64 {
+    b.rest.view().len()
+}
+
+fn bind_rest_p(b: bob.rig.Bind, i: u64) -> bob.math.V3 {
+    b.rest.view()[i].p
+}
+
+fn export_stl(parts: Vec<(str, bob.mesh.Mesh)>) -> Vec<u8> {
+    let ms: Vec<bob.mesh.Mesh> = Vec.new()
+    for p in parts { ms.push(p.1.clone()) }
+    bob.export.stl(ms)
+}
+
+fn export_obj(parts: Vec<(str, bob.mesh.Mesh)>) -> Vec<u8> {
+    let ps: Vec<(str, bob.mesh.Mesh)> = Vec.new()
+    for p in parts { ps.push((p.0.clone(), p.1.clone())) }
+    bob.export.obj(ps)
+}
+
+fn export_mf3(parts: Vec<(str, bob.mesh.Mesh)>, unit: str) -> Result<Vec<u8>, str> {
+    let ps: Vec<(str, bob.mesh.Mesh)> = Vec.new()
+    for p in parts { ps.push((p.0.clone(), p.1.clone())) }
+    bob.export.mf3(ps, unit)
+}
+
+fn export_glb(parts: Vec<(str, bob.mesh.Mesh)>, sc: bob.lang.Scene, takes: Vec<bob.export.Take>, mut spans: Vec<bob.lang.Clip>, fps: u64) -> Vec<u8> {
+    let ps: Vec<(str, bob.mesh.Mesh)> = Vec.new()
+    for p in parts { ps.push((p.0.clone(), p.1.clone())) }
+    bob.export.glb(ps, .Some(sc.clone()), takes, mut spans, fps)
+}
+
+fn render_now(sc: bob.lang.Scene, parts: Vec<bob.mesh.Mesh>, mut sum: Vec<Vec<f32>>, t0: u64, moment: u64, last: bool, mut held: bob.lang.Held) -> bob.render.Image needs { std.sys.Clock } {
+    bob.render.render(sc, parts, { => elapsed_ms(t0) }, mut sum, moment, last, mut held)
+}

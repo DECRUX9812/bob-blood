@@ -1,0 +1,9 @@
+OK [134032.91ms] parts=6
+- backdrop: F=44 WT=ok vol=31.02 bbox=[-20,-6,-0.05]..[20,4.55,6.05]
+- knob: F=823 WT=ok vol=1.646 bbox=[-0.9,-0.9,0]..[0.9,0.9,0.7]
+- grip: F=512 WT=ok g=1 vol=0.08054 bbox=[-0.93,-0.93,0.09]..[0.93,0.93,0.23]
+- cap: F=386 WT=ok vol=0.1424 bbox=[-0.62,-0.62,0.7]..[0.62,0.62,0.82]
+- dot: F=512 WT=ok vol=0.0008903 bbox=[0.36,-0.06,0.77]..[0.48,0.06,0.89]
+- shaft: F=34 WT=ok vol=0.01124 bbox=[-0.12,-0.12,-0.25]..[0.12,0.12,0]
+render 640x480 spp=128 bounces=8 tris=5636 lights=3 threads=10 bvh=33.6ms trace=133452.2ms denoise=286.6ms
+wrote demos/ref/studio_product.png

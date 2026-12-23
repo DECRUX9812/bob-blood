@@ -1,0 +1,387 @@
+namespace bob.inset
+
+// The flat sides of a part, each of all its faces in one plane, and their outlines; and inset():
+// borders on them, and the faces inside raised or sunk. Port of reference/bob-src/src/inset.rt.
+
+const UMAX: u64 = 18446744073709551615
+
+// A half-edge along the outline of a flat side: its start, the next one along the outline,
+// its side, and the same edge on the side beside it. Start and side are UMAX if unused.
+@derive(Copy)
+pub struct Rim {
+    pub start: u64,
+    pub next: u64,
+    pub side: u64,
+    pub twin: u64,
+}
+
+// Local union-find root (same as csg::uf_find, kept here so inset is self-contained).
+fn uf_find(mut p: Vec<u64>, x_in: u64) -> u64 {
+    let x = x_in
+    while p[x] != x {
+        let g = p[p[x]]
+        p[x] = g
+        x = g
+    }
+    x
+}
+
+/// Whether sel picks the face f; "" picks each one.
+fn picked(sel: str, m: bob.mesh.Mesh, f: Vec<u32>) -> bool {
+    let n = m.face_normal(f)
+    let w = bob.text.which(sel, "all top bottom left right front back sides side")
+    let along = if w == 0 {
+        1.0
+    } else if w == 1 {
+        n.z
+    } else if w == 2 {
+        -n.z
+    } else if w == 3 {
+        -n.x
+    } else if w == 4 {
+        n.x
+    } else if w == 5 {
+        -n.y
+    } else if w == 6 {
+        n.y
+    } else if w == 7 || w == 8 {
+        1.0 - std.f64.abs(n.z)
+    } else {
+        0.0
+    }
+    sel.is_empty() || (along > 0.7 && n.len2() > 0.0)
+}
+
+/// The half-edges of the faces that sel picks, "" for each one, with their flat sides (faces of one
+/// plane that share an edge are one side) and the same edges beside them; and whether every edge
+/// is between two faces that run along it opposite ways. An edge that is not has the last
+/// half-edge, which is on no side, beside it.
+pub fn half_edges(m: bob.mesh.Mesh, sel: str) -> (Vec<Rim>, bool) {
+    let e = Vec.new<Rim>()
+    let keys = Vec.new<u64>()
+    let fi: u64 = 0
+    while fi < m.faces.len() {
+        let f = m.faces[fi]
+        let b = e.len()
+        let j: u64 = 0
+        while j < f.len() && picked(sel, m, f) {
+            let k = if j + 1 < f.len() { j + 1 } else { 0 }
+            let p = f[j]
+            let q = f[k]
+            e.push(Rim { start: p.to_u64(), next: b + k, side: fi, twin: 0 })
+            if p < q {
+                keys.push(bob.math.pkey(p, q))
+            } else {
+                keys.push(bob.math.pkey(q, p))
+            }
+            j += 1
+        }
+        fi += 1
+    }
+    let nh = e.len()
+    let ord = bob.math.sort_order(keys)
+    let side = bob.math.iota(fi)
+    let ok = true
+    let i: u64 = 0
+    while i < nh {
+        let j = i + 1
+        while j < nh && keys[ord[j]] == keys[ord[i]] {
+            j += 1
+        }
+        let a = ord[i]
+        let b = ord[j - 1]
+        if j - i == 2 && e[a].start != e[b].start {
+            e[a].twin = b
+            e[b].twin = a
+            let f = e[a].side
+            let g = e[b].side
+            if m.face_normal(m.faces[f]).dot(m.face_normal(m.faces[g])) > 1.0 - 1e-9 {
+                let r = uf_find(mut side, f)
+                side[r] = uf_find(mut side, g)
+            }
+        } else {
+            ok = false
+            while i < j {
+                e[ord[i]].twin = nh
+                i += 1
+            }
+        }
+        i = j
+    }
+    let ii: u64 = 0
+    while ii < e.len() {
+        e[ii].side = uf_find(mut side, e[ii].side)
+        ii += 1
+    }
+    e.push(Rim { start: UMAX, next: nh, side: UMAX, twin: nh })
+    (e, ok)
+}
+
+/// The next half-edge that leaves the start of h, turning over h.
+pub fn around(e: [Rim], h: u64) -> u64 {
+    e[e[h].twin].next
+}
+
+/// The edge from the start to the end of h.
+pub fn along(m: bob.mesh.Mesh, e: [Rim], h: u64) -> bob.math.V3 {
+    m.verts[e[e[h].next].start].sub(m.verts[e[h].start])
+}
+
+/// The next edge between two sides after h, along the outline of the side of h.
+pub fn next_rim(e: [Rim], h: u64) -> u64 {
+    let k = e[h].next
+    while e[k].side == e[e[k].twin].side {
+        k = around(e, k)
+    }
+    k
+}
+
+/// Whether the start of h is a point along a straight edge between two sides.
+fn straight(m: bob.mesh.Mesh, e: [Rim], h: u64) -> bool {
+    let c = next_rim(e, e[h].twin)
+    c != h && next_rim(e, e[c].twin) == h && along(m, e, h).norm().dot(along(m, e, c).norm()) < 1e-12 - 1.0
+}
+
+/// n zero vectors.
+pub fn zeros(n: u64) -> Vec<bob.math.V3> {
+    let v = Vec.with_capacity<bob.math.V3>(n)
+    while v.len() < n {
+        v.push(bob.math.V3.zero())
+    }
+    v
+}
+
+/// The outlines of the flat sides of a closed solid, and the sides' normals. A point along a
+/// straight edge between two sides is left out.
+pub fn flat_sides(m: bob.mesh.Mesh) -> Option<(Vec<Rim>, Vec<bob.math.V3>)> {
+    let pair = half_edges(m, "")
+    let e = pair.0
+    let ok = pair.1
+    let nh = e.len() - 1
+    let norm = zeros(m.faces.len())
+    // Each side's normal from the areas of its faces.
+    let h: u64 = 0
+    while h < nh && ok {
+        let s = e[h].side
+        let p = m.verts[e[h].start].sub(m.verts[0])
+        norm[s] = norm[s].add(p.cross(along(m, e, h)))
+        h += 1
+    }
+    let out = Vec.new<Rim>()
+    while out.len() < nh && ok {
+        let h = out.len()
+        let r = Rim { start: UMAX, next: 0, side: UMAX, twin: 0 }
+        if e[h].side != e[e[h].twin].side && !straight(m, e, h) {
+            let j = h
+            r.start = e[h].start
+            r.next = next_rim(e, h)
+            r.side = e[h].side
+            while straight(m, e, r.next) {
+                j = r.next
+                r.next = next_rim(e, j)
+            }
+            r.twin = e[j].twin
+        }
+        out.push(r)
+    }
+    let ni: u64 = 0
+    while ni < norm.len() {
+        norm[ni] = norm[ni].norm()
+        ni += 1
+    }
+    if ok {
+        .Some((out, norm))
+    } else {
+        .None
+    }
+}
+
+/// Insets each selected flat side in its own plane; faces of one plane that share an edge are
+/// one side. The old boundary stays in place, so two adjacent sides can both get borders
+/// without a seam.
+pub fn inset_faces(mut m: bob.mesh.Mesh, sel: str, amt: f64, depth: f64) -> Result<(), str> {
+    if !std.f64.is_finite(amt) || amt <= 0.0 || !std.f64.is_finite(depth) {
+        return .Err(bob.text.st("inset: expected a positive amount and a finite depth"))
+    }
+    let pair = half_edges(m, sel)
+    let e = pair.0
+    // The edges on the outline of each side.
+    let rims = bob.math.lists(m.faces.len())
+    let h: u64 = 0
+    while h + 1 < e.len() {
+        let s = e[h].side
+        if e[e[h].twin].side != s {
+            rims[s].push(h.to_u32())
+        }
+        h += 1
+    }
+    let count = m.verts.len()
+    let seen = bob.math.filled<bool>(e.len(), false)
+    let ok = true
+    // A side goes where the first of its faces was.
+    let old_faces = m.faces.clone()
+    m.faces.clear()
+    let hh: u64 = 0
+    for f in move old_faces {
+        if picked(sel, m, f) {
+            let idx = e[hh].side
+            let hs = rims[idx].clone()
+            rims[idx].clear()
+            hh += f.len()
+            if ok && !hs.is_empty() {
+                let nrm = m.face_normal(f)
+                ok = inset_side(mut m, e, hs, mut seen, nrm, amt, depth)
+            }
+        } else {
+            m.faces.push(f)
+        }
+    }
+    let bad = if !ok {
+        "inset: a flat side has no room for a border this wide; use a smaller amount"
+    } else if m.verts.len() == count {
+        "inset: no faces match the selector"
+    } else if depth != 0.0 && bob.csg.pierced(m) {
+        "inset: faces intersect at this depth"
+    } else {
+        ""
+    }
+    if !bad.is_empty() {
+        return .Err(bob.text.st(bad))
+    }
+    // A deep recess can turn a closed shell inside out without a crossing.
+    if depth < 0.0 && m.volume() < 0.0 && bob.mesh.is_watertight(m) {
+        m.orient()
+    }
+    .Ok(())
+}
+
+/// The borders and the inner faces of the side with the outline edges hs; false without room.
+fn inset_side(mut m: bob.mesh.Mesh, e: [Rim], hs: [u32], mut seen: Vec<bool>, n: bob.math.V3, amt: f64, depth: f64) -> bool {
+    let first = m.verts.len()
+    let rings = Vec.new<Vec<bob.math.V3>>()
+    let lines = Vec.new<((f64, f64), (f64, f64))>()
+    let o = m.verts[e[hs[0].to_u64()].start]
+    let ok = true
+    let hi: u64 = 0
+    while hi < hs.len() {
+        let h = hs[hi]
+        let k = h.to_u64()
+        let l = Vec.new<u32>()
+        while !seen[k] {
+            seen[k] = true
+            l.push(e[k].start.to_u32())
+            k = next_rim(e, k)
+        }
+        if !l.is_empty() {
+            let r = Vec.new<bob.math.V3>()
+            if ok { ok = border(mut m, l, mut r, mut lines, o, n, amt, depth) }
+            rings.push(r)
+        }
+        hi += 1
+    }
+    if !ok || rings.len() == 1 {
+        let kk = m.verts.len() - first
+        bob.ops.close(mut m, kk)
+    } else {
+        let caps = bob.csg.triangulate_loops(rings, n, 0.0)
+        match caps {
+            .Some(cs) => {
+                // With holes: the corners are found again by where they are.
+                for c in cs {
+                    let f = Vec.new<u32>()
+                    for p in c {
+                        let i = first
+                        while m.verts[i] != p { i += 1 }
+                        f.push(i.to_u32())
+                    }
+                    m.faces.push(f)
+                }
+            }
+            .None => { ok = false }
+        }
+    }
+    ok
+}
+
+/// The border along the outline l, with its inner corners in `corners` and as the last vertices of
+/// m; false when it has no room. `lines` has the inner edges of the side's other outlines, and o is the
+/// origin of the side's plane.
+fn border(mut m: bob.mesh.Mesh, l: [u32], mut corners: Vec<bob.math.V3>, mut lines: Vec<((f64, f64), (f64, f64))>, o: bob.math.V3, n: bob.math.V3, amt: f64, depth: f64) -> bool {
+    let x = bob.math.perp(n)
+    let y = n.cross(x)
+    let pts = Vec.new<(f64, f64)>()
+    let lj: u64 = 0
+    while lj < l.len() {
+        let p = m.verts[l[lj].to_u64()].sub(o)
+        pts.push((p.dot(x), p.dot(y)))
+        lj += 1
+    }
+    // Intersect consecutive offset lines. A doubled-back corner has no finite miter and
+    // cannot take a uniform border. A point along a straight edge is no corner.
+    let at = Vec.new<u64>()
+    let ring = Vec.new<(f64, f64)>()
+    let inner = Vec.new<(f64, f64)>()
+    let k: u64 = 0
+    while k < pts.len() {
+        let c = bob.ops.corner(pts, k)
+        let p = c.0
+        let a = c.1
+        let b = c.2
+        let den = 1.0 - a.0 * b.0 - a.1 * b.1
+        if den < 2.0 - 1e-12 {
+            let t = amt / den
+            at.push(k)
+            ring.push(p)
+            inner.push((p.0 + (a.1 - b.1) * t, p.1 + (b.0 - a.0) * t))
+        }
+        k += 1
+    }
+    let ok = true
+    let v = m.verts.len()
+    let c = at.len()
+    let old = lines.len()
+    let i: u64 = 0
+    while i < c {
+        let j = if i + 1 < c { i + 1 } else { 0 }
+        let s = ring[i]
+        let t = ring[j]
+        let a = inner[i]
+        let b = inner[j]
+        // Opposite sides can pass each other and leave a simple polygon again. Require
+        // every edge to keep its direction, and to stay clear of the other outlines.
+        let dx = t.0 - s.0
+        let dy = t.1 - s.1
+        let advance = (b.0 - a.0) * dx + (b.1 - a.1) * dy
+        ok = ok && std.f64.is_finite(advance) && advance > 1e-9 * (dx * dx + dy * dy) && !hits(a, b, lines, old)
+        lines.push((a, b))
+        let d = x.mul(a.0 - s.0).add(y.mul(a.1 - s.1)).add(n.mul(depth))
+        let kk = at[i]
+        let p = m.verts[l[kk].to_u64()].add(d)
+        corners.push(p)
+        m.add_vert(p)
+        let q = Vec.new<u32>()
+        q.push(l[kk])
+        while kk != at[j] {
+            kk += 1
+            if kk == l.len() { kk = 0 }
+            q.push(l[kk])
+        }
+        q.push((v + j).to_u32())
+        q.push((v + i).to_u32())
+        m.faces.push(q)
+        i += 1
+    }
+    ok = ok && c > 2 && !bob.ops.crosses(inner)
+    ok
+}
+
+/// Whether the line from a to b crosses one of the first n lines.
+fn hits(a: (f64, f64), b: (f64, f64), lines: [((f64, f64), (f64, f64))], n: u64) -> bool {
+    let i: u64 = 0
+    while i < n {
+        let q = lines[i]
+        if bob.csg.seg_cross(a, b, q.0, q.1) { return true }
+        i += 1
+    }
+    false
+}

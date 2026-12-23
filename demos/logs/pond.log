@@ -1,0 +1,42 @@
+OK [110634.19ms] parts=26
+- water: F=2880 WT=ok g=1 vol=0.2512 bbox=[-2.248,-1.777,-0.04754]..[2.249,1.778,0.04612]
+- bank: F=160 WT=ok g=1 vol=2.434 bbox=[-2.7,-2.16,-0.3]..[2.7,2.16,0.12]
+- bed: F=42 WT=ok vol=0.662 bbox=[-2.3,-1.84,-0.2]..[2.3,1.84,-0.15]
+- rock_0: F=80 WT=ok vol=0.0773 bbox=[1.779,-0.2853,-0.1697]..[2.521,0.2853,0.2297]
+- rock_1: F=80 WT=ok vol=0.01607 bbox=[1.584,0.768,-0.0883]..[2.023,1.106,0.1483]
+- rock_2: F=80 WT=ok vol=0.0378 bbox=[0.5839,1.348,-0.1273]..[1.165,1.795,0.1873]
+- rock_3: F=80 WT=ok vol=0.05361 bbox=[-0.6606,1.449,-0.1468]..[-0.0121,1.948,0.2068]
+- rock_4: F=80 WT=ok vol=0.03061 bbox=[-1.705,1.073,-0.1166]..[-1.172,1.483,0.1766]
+- rock_5: F=80 WT=ok vol=0.07239 bbox=[-2.427,0.1665,-0.1654]..[-1.726,0.7239,0.2254]
+- rock_6: F=80 WT=ok vol=0.01342 bbox=[-2.242,-0.6939,-0.08141]..[-1.848,-0.3691,0.1414]
+- rock_7: F=80 WT=ok vol=0.07303 bbox=[-1.693,-1.628,-0.166]..[-1.013,-1.046,0.226]
+- rock_8: F=80 WT=ok vol=0.0827 bbox=[-0.5713,-2.018,-0.1742]..[0.1218,-1.403,0.2342]
+- rock_9: F=80 WT=ok vol=0.05863 bbox=[0.6732,-1.81,-0.1521]..[1.279,-1.255,0.2121]
+- rock_10: F=80 WT=ok vol=0.0426 bbox=[1.59,-1.112,-0.1337]..[2.133,-0.6078,0.1937]
+- reed_0..8: F=7 WT=ok vol=0.0002359 bbox=[-1.613,0.533,-0.102]..[-1.175,0.9649,0.4981] sizes vary
+- pad_0..2: F=20 WT=ok vol=0.0006897 bbox=[0.09156,-0.9046,0.025]..[1.11,0.1052,0.035] sizes vary
+render 1000x700 spp=32 bounces=12 tris=7404 lights=0 threads=4 bvh=27.4ms trace=103110.1ms denoise=7196.6ms
+wrote demos/out/pond.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/pond.png reference/bob-src/examples/pond.pipe"
+	User time (seconds): 107.65
+	System time (seconds): 0.38
+	Percent of CPU this job got: 97%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:50.64
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 63060
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 15185
+	Voluntary context switches: 5
+	Involuntary context switches: 19477
+	Swaps: 0
+	File system inputs: 8
+	File system outputs: 832
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

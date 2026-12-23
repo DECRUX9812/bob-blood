@@ -1,0 +1,8 @@
+OK [71623.60ms] parts=5
+- body: F=1161 WT=ok g=1 vol=0.001824 bbox=[-0.2003,-0.2516,0]..[0.2003,0.265,0.106]
+- neck: F=36 WT=ok vol=0.0006663 bbox=[-0.03,0.2,0.065]..[0.03,0.71,0.101]
+- frets: F=114 WT=ok pieces=19 vol=0.00001026 bbox=[-0.027,0.2757,0.1]..[0.027,0.6748,0.104]
+- head: F=6 WT=ok vol=0.000221 bbox=[-0.04,0.71,0.08]..[0.04,0.88,0.1]
+- tuners: F=300 WT=ok pieces=3 vol=0.0000416 bbox=[-0.06,0.74,0.08]..[0.06,0.85,0.1]
+render 640x480 spp=64 bounces=6 tris=3554 lights=2 threads=10 bvh=49.7ms trace=68369.4ms denoise=2615.1ms
+wrote demos/ref/acoustic_guitar.png

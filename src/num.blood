@@ -1,0 +1,643 @@
+namespace bob.num
+
+// Numbers to and from decimal text, by whole-number arithmetic.
+//
+// Rattle's text.rt/num.rt used u128 for the exact rounding paths; Blood has no u128, so a small
+// `U128` type (lo/hi u64) is defined here and Big holds arbitrary-size numbers as limbs of u32.
+
+// ------------------------------------------------------------------ 128-bit helper (u128 replacement)
+
+@derive(Copy)
+struct U128 { lo: u64, hi: u64 }
+
+@overflow(wrap)
+fn U128.add(a: U128, b: U128) -> U128 {
+    let lo = a.lo.wrapping_add(b.lo)
+    let carry: u64 = if lo < a.lo { 1u64 } else { 0u64 }
+    U128 { lo: lo, hi: a.hi.wrapping_add(b.hi).wrapping_add(carry) }
+}
+
+@overflow(wrap)
+fn U128.sub(a: U128, b: U128) -> U128 {
+    let lo = a.lo.wrapping_sub(b.lo)
+    let borrow: u64 = if a.lo < b.lo { 1u64 } else { 0u64 }
+    U128 { lo: lo, hi: a.hi.wrapping_sub(b.hi).wrapping_sub(borrow) }
+}
+
+@overflow(wrap)
+fn U128.and(a: U128, b: U128) -> U128 {
+    U128 { lo: a.lo & b.lo, hi: a.hi & b.hi }
+}
+
+fn U128.cmp(a: U128, b: U128) -> i32 {
+    if a.hi != b.hi {
+        if a.hi > b.hi { 1i32 } else { -1i32 }
+    } else if a.lo != b.lo {
+        if a.lo > b.lo { 1i32 } else { -1i32 }
+    } else {
+        0i32
+    }
+}
+
+@overflow(wrap)
+fn U128.mul_u64(a: U128, k: u64) -> U128 {
+    let lo = a.lo.wrapping_mul(k)
+    let hi = std.u64.mul_hi(a.lo, k).wrapping_add(a.hi.wrapping_mul(k))
+    U128 { lo: lo, hi: hi }
+}
+
+@overflow(wrap)
+fn U128.shl(a: U128, n: u64) -> U128 {
+    if n == 0u64 {
+        return a
+    }
+    if n >= 128u64 {
+        return U128 { lo: 0u64, hi: 0u64 }
+    }
+    if n < 64u64 {
+        U128 { lo: a.lo << n, hi: (a.hi << n) | (a.lo >> (64u64 - n)) }
+    } else {
+        U128 { lo: 0u64, hi: a.lo << (n - 64u64) }
+    }
+}
+
+@overflow(wrap)
+fn U128.shr(a: U128, n: u64) -> U128 {
+    if n == 0u64 {
+        return a
+    }
+    if n >= 128u64 {
+        return U128 { lo: 0u64, hi: 0u64 }
+    }
+    if n < 64u64 {
+        U128 { lo: (a.lo >> n) | (a.hi << (64u64 - n)), hi: a.hi >> n }
+    } else {
+        U128 { lo: a.hi >> (n - 64u64), hi: 0u64 }
+    }
+}
+
+/// `a / d` and `a % d`, for `d` below 2^63 (a restoring shift-and-subtract loop).
+@overflow(wrap)
+fn U128.divmod(a: U128, d: u64) -> (U128, u64) {
+    let q = U128 { lo: 0u64, hi: 0u64 }
+    let rem = 0u64
+    let bit = 128u64
+    while bit > 0u64 {
+        bit -= 1
+        let b: u64 = if bit >= 64u64 {
+            (a.hi >> (bit - 64u64)) & 1u64
+        } else {
+            (a.lo >> bit) & 1u64
+        }
+        rem = (rem << 1) | b
+        if rem >= d {
+            rem -= d
+            if bit >= 64u64 {
+                q.hi |= 1u64 << (bit - 64u64)
+            } else {
+                q.lo |= 1u64 << bit
+            }
+        }
+    }
+    (q, rem)
+}
+
+// ------------------------------------------------------------------ Big number
+
+/// A whole number of any size: 32 bits a place, the lowest first, no zeros on top.
+struct Big { limbs: Vec<u32> }
+
+@overflow(wrap)
+fn Big.new(n: u64, k: u64, times: i32) -> Big {
+    let b = Big { limbs: Vec.new<u32>() }
+    b.scale(1u64, n >> 32)
+    b.scale(4294967296u64, n & 4294967295u64)
+    let i = 0i32
+    while i < times {
+        b.scale(k, 0u64)
+        i += 1
+    }
+    b
+}
+
+/// Makes it `self * k + c`, for `k` up to 2^32 and `c` below that.
+@overflow(wrap)
+fn Big.scale(mut b: Big, k: u64, c: u64) {
+    let carry = c
+    let i = 0u64
+    while i < b.limbs.len() {
+        let v = b.limbs[i].to_u64().wrapping_mul(k).wrapping_add(carry)
+        b.limbs[i] = (v & 4294967295u64).to_u32()
+        carry = v >> 32
+        i += 1
+    }
+    if carry > 0u64 {
+        b.limbs.push((carry & 4294967295u64).to_u32())
+    }
+}
+
+@overflow(wrap)
+fn Big.bits(b: Big) -> i32 {
+    let n = b.limbs.len()
+    if n == 0u64 {
+        return 0i32
+    }
+    let x = b.limbs[n - 1u64]
+    (n & 65535u64).to_i32().wrapping_mul(32i32).wrapping_sub(std.u32.leading_zeros(x).to_i32())
+}
+
+@overflow(wrap)
+fn Big.limb(b: Big, i: u64) -> i64 {
+    if i < b.limbs.len() {
+        b.limbs[i].to_i64()
+    } else {
+        0i64
+    }
+}
+
+/// Takes `other` off, and says whether that fits. If it doesn't, nothing changes.
+@overflow(wrap)
+fn Big.take(mut b: Big, other: Big) -> bool {
+    if sign(b, other, false) < 0i64 {
+        return false
+    }
+    let low = 0i64
+    let i = 0u64
+    while i < b.limbs.len() {
+        let v = b.limb(i).wrapping_sub(other.limb(i)).wrapping_add(low)
+        b.limbs[i] = (v & 4294967295i64).to_u32()
+        low = v >> 63
+        i += 1
+    }
+    while b.limbs.len() > 0u64 && b.limbs[b.limbs.len() - 1u64] == 0u32 {
+        let _ = try { b.limbs.pop()? } catch { std.NotFound { .. } => 0u32 }
+    }
+    true
+}
+
+/// The sign of `a - b`, or of `2a - b`.
+@overflow(wrap)
+fn sign(a: Big, b: Big, twice: bool) -> i64 {
+    let i = if a.limbs.len() > b.limbs.len() { a.limbs.len() } else { b.limbs.len() }
+    let d = 0i64
+    while i > 0u64 {
+        i -= 1
+        let x = a.limb(i)
+        d = d.wrapping_mul(4294967296i64)
+        d = d.wrapping_add(x)
+        if twice {
+            d = d.wrapping_add(x)
+        }
+        d = d.wrapping_sub(b.limb(i))
+        // The places below add less than 2 and take off less than 1.
+        if d > 0i64 {
+            return 1i64
+        }
+        if d < -1i64 {
+            return -1i64
+        }
+    }
+    d
+}
+
+/// `m` and `e` of a finite `x = m * 2^e` that isn't below 0.
+fn parts(x: f64) -> (u64, i32) {
+    let b = std.f64.to_bits(x)
+    let m = b & 0x000f_ffff_ffff_ffffu64
+    let e = ((b >> 52) & 0x7ffu64).to_i32()
+    if e == 0i32 {
+        (m, -1074i32)
+    } else {
+        (m | 0x0010_0000_0000_0000u64, e - 1075i32)
+    }
+}
+
+// ------------------------------------------------------------------ shortest digits
+
+/// The shortest digits that read back as `x > 0`, and of those the closest to it: `(d, p)` for
+/// `d * 10^p`.
+@overflow(wrap)
+fn shortest(x: f64) -> (u64, i32) {
+    let (m, e) = parts(x)
+    let even = (m & 1u64) == 0u64
+    // In quarters of 2^e: half the way to the next number up is 2, and down it may be 1.
+    let below: u64 = if m == 0x0010_0000_0000_0000u64 { 1u64 } else { 2u64 }
+    let p = 0i32
+    let d = 0u64
+    if e <= 0i32 && e > -122i32 {
+        // The whole part, then the digits of the fraction `r / 2^s`.
+        let s: u64 = ((2i32 - e) & 127i32).to_u64()
+        let one = U128.shl(U128 { lo: 1u64, hi: 0u64 }, s)
+        let r = U128.shl(U128 { lo: m, hi: 0u64 }, 2u64)
+        // What a quarter of 2^e has become.
+        let t = U128 { lo: 1u64, hi: 0u64 }
+        loop {
+            d = d.wrapping_mul(10u64).wrapping_add(U128.shr(r, s).lo)
+            r = U128.and(r, U128.sub(one, U128 { lo: 1u64, hi: 0u64 }))
+            let hi = U128.shl(t, 1u64)
+            let lo = if below == 1u64 { t } else { hi }
+            let up = U128.add(r, hi)
+            let lcmp = U128.cmp(r, lo)
+            let ucmp = U128.cmp(up, one)
+            let low = lcmp < 0i32 || (even && lcmp == 0i32)
+            let high = ucmp > 0i32 || (even && ucmp == 0i32)
+            if low || high {
+                let near = U128.cmp(U128.add(r, r), one) >= 0i32
+                if high && (near || !low) {
+                    return (d.wrapping_add(1u64), p)
+                }
+                return (d, p)
+            }
+            r = U128.mul_u64(r, 10u64)
+            t = U128.mul_u64(t, 10u64)
+            p = p.wrapping_sub(1i32)
+        }
+    }
+    // The same with whole numbers of any size, from the first digit of a number over 1.
+    let r = Big.new(m << 2, 2u64, e)
+    let one = Big.new(4u64, 2u64, 0i32.wrapping_sub(e))
+    let lo = Big.new(below, 2u64, e)
+    let hi = Big.new(2u64, 2u64, e)
+    while sign(r, one, false) >= 0i64 {
+        one.scale(10u64, 0u64)
+        p = p.wrapping_add(1i32)
+    }
+    loop {
+        let l = sign(r, lo, false)
+        // `r + hi - one`: `hi` is `lo`, or twice that.
+        let rest = Big { limbs: one.limbs.clone() }
+        rest.take(r)
+        let h = sign(hi, rest, false)
+        let low = l < 0i64 || (even && l == 0i64)
+        let high = h > 0i64 || (even && h == 0i64)
+        if low || high {
+            let near = sign(r, one, true) >= 0i64
+            if high && (near || !low) {
+                return (d.wrapping_add(1u64), p)
+            }
+            return (d, p)
+        }
+        r.scale(10u64, 0u64)
+        lo.scale(10u64, 0u64)
+        hi.scale(10u64, 0u64)
+        d = d.wrapping_mul(10u64)
+        while r.take(one) {
+            d = d.wrapping_add(1u64)
+        }
+        p = p.wrapping_sub(1i32)
+    }
+}
+
+// ------------------------------------------------------------------ printing numbers
+
+/// Writes `n`, with zeros in front up to `width` places.
+pub fn put_digits(n: u64, width: u64, mut out: str) {
+    let buf = [48u8; 20]
+    let v = n
+    let i = 20u64
+    while v > 0u64 || ((20u64 - i) < width && i > 0u64) {
+        i -= 1
+        buf[i] = 48u8 + (v % 10u64).to_u8()
+        v /= 10u64
+    }
+    let k = i
+    while k < 20u64 {
+        std.text.push_byte(mut out, buf[k])
+        k += 1
+    }
+}
+
+/// `x` as `{}` writes it: shortest round-trip digits, `inf` / `-inf` / `NaN`.
+pub fn put_f64(x: f64, mut out: str) {
+    let bits = std.f64.to_bits(x)
+    let a = bits & 0x7fff_ffff_ffff_ffffu64
+    if a > 0x7ff0_0000_0000_0000u64 {
+        bob.text.put_str(mut out, "NaN")
+        return
+    }
+    if bits != a {
+        std.text.push_byte(mut out, 45u8)
+    }
+    if a == 0x7ff0_0000_0000_0000u64 {
+        bob.text.put_str(mut out, "inf")
+        return
+    }
+    if a == 0u64 {
+        std.text.push_byte(mut out, 48u8)
+        return
+    }
+    let (d, p) = shortest(std.f64.from_bits(a))
+    if p >= 0i32 {
+        put_digits(d, 1u64, mut out)
+        let i = 0i32
+        while i < p {
+            std.text.push_byte(mut out, 48u8)
+            i += 1
+        }
+        return
+    }
+    // The places after the point, of which the last 19 at most have digits.
+    let n = std.i32.unsigned_abs(p).to_u64()
+    let cut = 1u64
+    let i = 0u64
+    while i < n && i < 19u64 {
+        cut = cut.wrapping_mul(10u64)
+        i += 1
+    }
+    put_digits(d / cut, 1u64, mut out)
+    std.text.push_byte(mut out, 46u8)
+    while i < n {
+        std.text.push_byte(mut out, 48u8)
+        i += 1
+    }
+    let w = if n < 19u64 { n } else { 19u64 }
+    put_digits(d % cut, w, mut out)
+}
+
+/// `x` with `prec` digits after the point, as `{:.prec}` writes it (ties to even).
+@overflow(wrap)
+pub fn put_fixed(x: f64, prec: u64, mut out: str) {
+    if !std.f64.is_finite(x) {
+        put_f64(x, mut out)
+        return
+    }
+    if (std.f64.to_bits(x) >> 63) != 0u64 {
+        std.text.push_byte(mut out, 45u8)
+    }
+    let (m, e) = parts(std.f64.abs(x))
+    if e > 0i32 {
+        // A whole number of more than 53 bits: its digits, from the last.
+        let n = Big.new(m, 2u64, e)
+        let digits: Vec<u8> = Vec.new<u8>()
+        while n.limbs.len() > 0u64 {
+            let left = 0u64
+            let j = n.limbs.len()
+            while j > 0u64 {
+                j -= 1
+                let v = (left << 32) | n.limbs[j].to_u64()
+                n.limbs[j] = ((v / 10u64) & 4294967295u64).to_u32()
+                left = v % 10u64
+            }
+            while n.limbs.len() > 0u64 && n.limbs[n.limbs.len() - 1u64] == 0u32 {
+                let _ = try { n.limbs.pop()? } catch { std.NotFound { .. } => 0u32 }
+            }
+            digits.push(48u8 + (left & 15u64).to_u8())
+        }
+        let k = digits.len()
+        while k > 0u64 {
+            k -= 1
+            std.text.push_byte(mut out, digits[k])
+        }
+    }
+    let whole = 0u64
+    let part = 0u64
+    if e <= 0i32 && e > -128i32 {
+        let s = std.i32.unsigned_abs(e).to_u64()
+        let one = U128.shl(U128 { lo: 1u64, hi: 0u64 }, s)
+        let mu = U128 { lo: m, hi: 0u64 }
+        whole = U128.shr(mu, s).lo
+        let r = U128.and(mu, U128.sub(one, U128 { lo: 1u64, hi: 0u64 }))
+        let top = 1u64
+        let i = 0u64
+        while i < prec {
+            r = U128.mul_u64(r, 10u64)
+            let nib = U128.shr(r, s).lo & 15u64
+            part = part.wrapping_mul(10u64).wrapping_add(nib)
+            r = U128.and(r, U128.sub(one, U128 { lo: 1u64, hi: 0u64 }))
+            top = top.wrapping_mul(10u64)
+            i += 1
+        }
+        let twice = U128.add(r, r)
+        let last = if prec == 0u64 { whole } else { part }
+        let c = U128.cmp(twice, one)
+        if c > 0i32 || (c == 0i32 && (last & 1u64) == 1u64) {
+            part = part.wrapping_add(1u64)
+            if part == top {
+                part = 0u64
+                whole = whole.wrapping_add(1u64)
+            }
+        }
+    }
+    if e <= 0i32 {
+        put_digits(whole, 1u64, mut out)
+    }
+    if prec > 0u64 {
+        std.text.push_byte(mut out, 46u8)
+        put_digits(part, prec, mut out)
+    }
+}
+
+// ------------------------------------------------------------------ parsing numbers
+
+/// `q * 2^e` to the nearest number, the even one if there are two; `more` says it is a little
+/// more than that, for a `q` from 2^55 up.
+@overflow(wrap)
+fn nearest(q: U128, more: bool, e: i32) -> f64 {
+    let qq = q
+    let ee = e
+    let mr = more
+    while qq.hi == 0u64 && (qq.lo >> 54) == 0u64 && (qq.lo != 0u64 || qq.hi != 0u64) {
+        qq = U128.shl(qq, 1u64)
+        ee = ee.wrapping_sub(1i32)
+    }
+    // Two bits more than a number holds. One near 0 holds fewer.
+    while qq.hi != 0u64 || (qq.lo >> 55) != 0u64 || (ee < -1076i32 && (qq.lo != 0u64 || qq.hi != 0u64)) {
+        if (qq.lo & 1u64) == 1u64 {
+            mr = true
+        }
+        qq = U128.shr(qq, 1u64)
+        ee = ee.wrapping_add(1i32)
+    }
+    let m = U128.shr(qq, 2u64).lo
+    let tail = qq.lo & 3u64
+    if tail > 2u64 || (tail == 2u64 && (mr || (m & 1u64) == 1u64)) {
+        m = m.wrapping_add(1u64)
+    }
+    if (m >> 53) == 1u64 {
+        m = m >> 1
+        ee = ee.wrapping_add(1i32)
+    }
+    if (m >> 52) == 0u64 {
+        return std.f64.from_bits(m)
+    }
+    let up = ee.wrapping_add(1076i32)
+    if up >= 2046i32 {
+        return std.f64.INFINITY
+    }
+    std.f64.from_bits(((up & 2047i32).to_u64() << 52).wrapping_add(m))
+}
+
+/// The nearest number to `d * 10^e` for at most 19 digits and a small `e`.
+@overflow(wrap)
+fn scaled(d: u64, e: i32) -> f64 {
+    let n = std.i32.unsigned_abs(e)
+    let i = 0u32
+    if d <= 0x20_0000_0000_0000u64 && n <= 22u32 {
+        // Both are exact, so the one operation rounds right.
+        let p = 1.0f64
+        while i < n {
+            p = p * 10.0f64
+            i += 1
+        }
+        if e < 0i32 {
+            return d.to_f64() / p
+        }
+        return d.to_f64() * p
+    }
+    let p = 1u64
+    while i < n {
+        p = p.wrapping_mul(5u64)
+        i += 1
+    }
+    if e >= 0i32 {
+        return nearest(U128.mul_u64(U128 { lo: d, hi: 0u64 }, p), false, e)
+    }
+    let s = std.u64.leading_zeros(d) + 63u64
+    let q = U128.shl(U128 { lo: d, hi: 0u64 }, s)
+    let (quo, rem) = U128.divmod(q, p)
+    nearest(quo, rem > 0u64, e.wrapping_sub(s.to_i32()))
+}
+
+fn byte(b: str, i: u64) -> u8 {
+    if i < b.len() {
+        b.byte(i)
+    } else {
+        0u8
+    }
+}
+
+/// Decimal text to the nearest number, as `parse::<f64>` reads it.
+@overflow(wrap)
+pub fn parse_f64(s: str) -> Option<f64> {
+    let b = s
+    let c = byte(b, 0u64)
+    let i = if c == 45u8 || c == 43u8 { 1u64 } else { 0u64 }
+    // The digits from the first that isn't 0, also as a number while they fit, and the power
+    // of ten that they are to be multiplied by.
+    let digits: Vec<u64> = Vec.new<u64>()
+    let d = 0u64
+    let e = 0i32
+    let any = false
+    let dot = false
+    loop {
+        let cc = byte(b, i)
+        if cc == 46u8 && !dot {
+            dot = true
+        } else if cc >= 48u8 && cc <= 57u8 {
+            any = true
+            let v = (cc - 48u8).to_u64()
+            if digits.len() < 800u64 {
+                if v > 0u64 || !digits.is_empty() {
+                    digits.push(v)
+                    d = d.wrapping_mul(10u64).wrapping_add(v)
+                }
+                if dot {
+                    e = e.wrapping_sub(1i32)
+                }
+            } else {
+                // Too far down to matter, but for not being 0.
+                if v > 0u64 {
+                    digits[799] = 1u64
+                }
+                if !dot {
+                    e = e.wrapping_add(1i32)
+                }
+            }
+        } else {
+            break
+        }
+        i = i.wrapping_add(1u64)
+    }
+    let x = 0.0f64
+    if any {
+        if (byte(b, i) | 32u8) == 101u8 {
+            i = i.wrapping_add(1u64)
+            let sc = byte(b, i)
+            if sc == 45u8 || sc == 43u8 {
+                i = i.wrapping_add(1u64)
+            }
+            let from = i
+            let n = 0i32
+            while byte(b, i) >= 48u8 && byte(b, i) <= 57u8 {
+                if n < 100_000_000i32 {
+                    n = n.wrapping_mul(10i32).wrapping_add((byte(b, i) & 15u8).to_i32())
+                }
+                i = i.wrapping_add(1u64)
+            }
+            if i == from {
+                return .None
+            }
+            if sc == 45u8 {
+                e = e.wrapping_sub(n)
+            } else {
+                e = e.wrapping_add(n)
+            }
+        }
+        if i != b.len() {
+            return .None
+        }
+        let cnt = digits.len()
+        let size = e.wrapping_add(cnt.to_i32() & 1023i32)
+        if cnt > 0u64 && size > 310i32 {
+            x = std.f64.INFINITY
+        } else if cnt > 0u64 && size > -330i32 {
+            if cnt <= 19u64 && e >= -27i32 && e <= 27i32 {
+                x = scaled(d, e)
+            } else {
+                x = exact(digits, e)
+            }
+        }
+    } else {
+        let tail: str = if i <= b.len() { b[i..] } else { "" }
+        let w = bob.text.lower(tail)
+        if bob.text.is(w, "nan") {
+            x = std.f64.NAN
+        } else if bob.text.is(w, "inf") || bob.text.is(w, "infinity") {
+            x = std.f64.INFINITY
+        } else {
+            return .None
+        }
+    }
+    if c == 45u8 {
+        return .Some(-x)
+    }
+    .Some(x)
+}
+
+/// The nearest number to any digits times `10^e`.
+@overflow(wrap)
+fn exact(digits: Vec<u64>, e: i32) -> f64 {
+    let a = Big { limbs: Vec.new<u32>() }
+    let i = 0u64
+    while i < digits.len() {
+        a.scale(10u64, digits[i])
+        i += 1
+    }
+    let j = 0i32
+    while j < e {
+        a.scale(10u64, 0u64)
+        j += 1
+    }
+    let b = Big.new(1u64, 10u64, 0i32.wrapping_sub(e))
+    // `a / b` between 1/2 and 2, then its first 64 bits.
+    let k = b.bits().wrapping_sub(a.bits())
+    let j = 0i32
+    while j < k {
+        a.scale(2u64, 0u64)
+        j += 1
+    }
+    let j = 0i32
+    while j > k {
+        b.scale(2u64, 0u64)
+        j -= 1
+    }
+    let q = 0u64
+    let j = 0i32
+    while j < 64i32 {
+        let bit: u64 = if a.take(b) { 1u64 } else { 0u64 }
+        q = q.wrapping_mul(2u64) | bit
+        a.scale(2u64, 0u64)
+        j += 1
+    }
+    nearest(U128 { lo: q, hi: 0u64 }, a.limbs.len() > 0u64, (-63i32).wrapping_sub(k))
+}
