@@ -1,0 +1,19 @@
+# raw RGB24, row-major, no header: w*h*3 bytes per file; sRGB; all rendered end-to-end by ./bob (Blood binary)
+# name w h # caption
+studio_product_1280 1280 960 # studio_product, 1280x960, 64 spp — hero
+gear_train_1280 1280 960 # gear_train (involute gears, 3 meshing gears + shafts), 1280x960, 64 spp — hero
+studio_product 640 480 # studio_product, 640x480, 128 spp — mean |diff| vs Bob 0.0081/255
+gear_train 640 480 # gear_train, 640x480, 64 spp — 12,402 tris, 46.8 ms BVH
+v8_engine 640 480 # v8_engine, 640x480, 64 spp — final part faces match Bob within 0.1% PNG diff
+teapot 640 480 # teapot, 640x480 — mean |diff| 0.0001/255
+acoustic_guitar 640 480 # acoustic_guitar, 640x480 — mean |diff| 0.00025/255
+sneaker 640 480 # sneaker, 640x480 — mean |diff| 0.00029/255
+table_lamp 640 480 # table_lamp, 640x480 — mean |diff| 0.00017/255
+material_spheres 640 360 # material_spheres, 640x360 — mean |diff| 0.0007/255
+night_skyline 640 400 # night_skyline, 640x400 — mean |diff| 0.0051/255
+interior_table 640 480 # interior_table, 640x480, 256 spp — ~17 min single-threaded (Bob 2m20s on 10 threads)
+pond 1000 700 # pond, 1000x700 — mean |diff| 0.00059/255
+bicycle 640 480 # bicycle, 640x480 — mean |diff| 0.007/255
+office_chair 640 480 # office_chair, 640x480 — mean |diff| 0.00025/255
+rounded_edges 640 360 # rounded_edges, 640x360 — mean |diff| 0.00081/255
+shader_showcase 640 480 # shader_showcase, 640x480 — mean |diff| 0.00014/255
