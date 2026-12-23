@@ -1,5 +1,7 @@
 # Bob, rebuilt in Blood
 
+**Repo:** https://github.com/DECRUX9812/bob-blood · **Sibling launch:** bframes — fframes reimplemented in Blood.
+
 **Bob** ([github.com/Bndrwe/bob](https://github.com/Bndrwe/bob)) is a 3D modeling, lighting and
 rendering engine for AI agents: one 1.16 MB static binary that reads a short `.pipe` script and
 hands back geometry, pictures and video. It is written in Rattle.
