@@ -1,0 +1,44 @@
+OK [935335.20ms] parts=18
+- floor: F=6 WT=ok vol=4.9 bbox=[-3.5,-3.5,-0.1]..[3.5,3.5,0]
+- back: F=6 WT=ok vol=4.48 bbox=[-3.5,2.5,0]..[3.5,2.7,3.2]
+- left: F=16 WT=ok g=1 vol=4 bbox=[-2.5,-3.5,0]..[-2.3,3.5,3.2]
+- right: F=6 WT=ok vol=4.48 bbox=[2.5,-3.5,0]..[2.7,3.5,3.2]
+- front: F=6 WT=ok vol=4.48 bbox=[-3.5,-3.5,0]..[3.5,-3.3,3.2]
+- ceiling: F=6 WT=ok vol=4.9 bbox=[-3.5,-3.5,3]..[3.5,3.5,3.1]
+- sill: F=6 WT=ok vol=0.0306 bbox=[-2.5,-0.25,0.86]..[-2.14,1.45,0.91]
+- table: F=155 WT=ok vol=0.04275 bbox=[-0.55,-0.35,0]..[0.55,0.35,0.65]
+- mug: F=420 WT=ok g=1 vol=0.000207 bbox=[0.155,-0.165,0.65]..[0.275,-0.075,0.75]
+- coffee: F=50 WT=ok vol=0.00001906 bbox=[0.161,-0.159,0.73]..[0.239,-0.081,0.734]
+- book: F=6 WT=ok vol=0.001096 bbox=[-0.2829,-0.2137,0.65]..[-0.01715,0.1137,0.668]
+- pages: F=6 WT=ok vol=0.000672 bbox=[-0.2739,-0.2077,0.6535]..[-0.02008,0.1077,0.6655]
+- lampbase: F=146 WT=ok vol=0.0003918 bbox=[0.25,0.1,0.65]..[0.41,0.26,0.67]
+- stem: F=18 WT=ok vol=0.00006466 bbox=[0.322,0.172,0.67]..[0.338,0.188,1]
+- shade: F=194 WT=ok vol=0.0005034 bbox=[0.18,0.03,0.88]..[0.48,0.33,1.05]
+- bulb: F=288 WT=ok vol=0.0001099 bbox=[0.3,0.15,0.94]..[0.36,0.21,1]
+- pot: F=240 WT=ok vol=0.003338 bbox=[1.34,1.94,0]..[1.66,2.26,0.3]
+- plant: F=320 WT=ok vol=0.1155 bbox=[1.22,1.82,0.236]..[1.78,2.38,0.964]
+render 640x480 spp=256 bounces=8 tris=3724 lights=1 threads=4 bvh=25.8ms trace=931593.1ms denoise=3591.8ms
+wrote demos/out/interior_table.png
+	Command being timed: "/home/decrux/projects/bob-blood/bob render --out demos/out/interior_table.png reference/bob-src/examples/interior_table.pipe"
+	User time (seconds): 774.58
+	System time (seconds): 2.14
+	Percent of CPU this job got: 83%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 15:35.34
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 29844
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 6855
+	Voluntary context switches: 8
+	Involuntary context switches: 133767
+	Swaps: 0
+	File system inputs: 8
+	File system outputs: 520
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

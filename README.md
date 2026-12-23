@@ -100,7 +100,7 @@ Blood's rules drove most of the translation:
 
 ## Demos
 
-14 stills rendered end to end by the Blood binary live in `demos/out/`; `demos/ref/` holds the same
+15 stills rendered end to end by the Blood binary live in `demos/out/`; `demos/ref/` holds the same
 scenes rendered by original Bob, compared with `scripts/compare_png.py`:
 
 | scene | Blood vs Bob PNG (mean abs diff / 255) | max |
@@ -108,6 +108,7 @@ scenes rendered by original Bob, compared with `scripts/compare_png.py`:
 | acoustic_guitar | 0.00025 | 1 |
 | bicycle | 0.00698 | 61 |
 | gear_train | 0.01033 | 27 |
+| interior_table | 0.01334 | 48 |
 | material_spheres | 0.00070 | 1 |
 | night_skyline | 0.00511 | 1 |
 | office_chair | 0.00025 | 1 |
@@ -122,4 +123,4 @@ scenes rendered by original Bob, compared with `scripts/compare_png.py`:
 
 Renders: `./scripts/render_demos.sh ./bob demos/out`. Two 1280×960 launch hero stills rendered by
 the Blood binary are in `demos/hero/` (`studio_product_1280.png`, `gear_train_1280.png`).
-`interior_table.pipe` asks for 256 spp and takes ~20 min single-threaded; it was left rendering.
+`interior_table.pipe` asks for 256 spp and took ~17 min single-threaded (2m20s for Bob on 10 threads).
