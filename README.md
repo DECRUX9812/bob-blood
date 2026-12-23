@@ -1,6 +1,6 @@
 # Bob, rebuilt in Blood
 
-**Repo:** https://github.com/DECRUX9812/bob-blood · **Sibling launch:** [bframes](https://github.com/DECRUX9812/bframes) — *"fframes, but in Blood."* A programmatic video framework rewritten 100% in Blood (137 tests green), which rendered the dual-launch films: flagship **"It's written in Blood."** (46 s, 1080p@30, original Blood score + narrator) and companion **"BOB — rebuilt in Blood"** (27.6 s, 1080p@30, this port's renders as the picture).
+**Repo:** https://github.com/DECRUX9812/bob-blood · **Sibling launch:** [bframes](https://github.com/DECRUX9812/bframes) — *"fframes, but in Blood."* A programmatic video framework rewritten 100% in Blood (137 tests green), which rendered the dual-launch films: flagship **["It's written in Blood."](https://github.com/DECRUX9812/bframes/blob/main/out/launch.mp4)** (46 s, 1080p@30, original Blood score + narrator) and companion **["BOB — rebuilt in Blood"](https://github.com/DECRUX9812/bframes/blob/main/out/bob.mp4)** (27.6 s, 1080p@30, this port's renders as the picture; [poster](https://github.com/DECRUX9812/bframes/blob/main/out/bob_poster.png)).
 
 **Bob** ([github.com/Bndrwe/bob](https://github.com/Bndrwe/bob)) is a 3D modeling, lighting and
 rendering engine for AI agents: one 1.16 MB static binary that reads a short `.pipe` script and

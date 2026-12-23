@@ -47,6 +47,12 @@ parity, same pictures.
 8. Repo: DECRUX9812/bob-blood. Built in parallel with bframes (fframes reimplemented in Blood).
    Blood is early pre-alpha — and it just rebuilt a photoreal 3D engine. Bob is in Blood now. 🩸
 
+## Films (bframes, pure Blood)
+
+- Companion **"BOB — rebuilt in Blood"** — 27.6 s, 1920×1080@30, 828 frames, H.264+AAC: https://github.com/DECRUX9812/bframes/blob/main/out/bob.mp4 (source `examples/bobfilm/main.blood`; poster `out/bob_poster.png`, contact sheet `out/bob_contact.jpg`)
+- Flagship **"It's written in Blood."** — 46.0 s, 1920×1080@30, 1380 frames: https://github.com/DECRUX9812/bframes/blob/main/out/launch.mp4 (end card: both repo URLs)
+- bframes repo: https://github.com/DECRUX9812/bframes (137 tests green)
+
 ## Assets
 
 - `demos/out/*.png` — 15 stills rendered by the Blood binary (640×480 etc.).
