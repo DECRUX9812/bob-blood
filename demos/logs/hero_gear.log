@@ -1,0 +1,7 @@
+OK [280458.81ms] parts=4
+- big: F=4006 WT=ok g=7 vol=0.0001276 bbox=[-0.08399,-0.08399,0]..[0.08399,0.08399,0.012]
+- mid: F=1100 WT=ok g=1 vol=0.00005882 bbox=[0.07635,-0.04365,0]..[0.1637,0.04365,0.012]
+- small: F=718 WT=ok g=1 vol=0.00002124 bbox=[0.09203,0.03603,0]..[0.148,0.09197,0.012]
+- shafts: F=102 WT=ok pieces=3 vol=0.00001448 bbox=[-0.008,-0.008,-0.014]..[0.126,0.068,0.026]
+render 1280x960 spp=64 bounces=6 tris=12402 lights=2 threads=4 bvh=47.0ms trace=271016.6ms denoise=8331.7ms
+wrote demos/hero/gear_train_1280.png

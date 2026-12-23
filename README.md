@@ -120,5 +120,6 @@ scenes rendered by original Bob, compared with `scripts/compare_png.py`:
 | teapot | 0.00010 | 1 |
 | v8_engine | 0.00018 | 1 |
 
-Renders: `./scripts/render_demos.sh ./bob demos/out`. `demos/out/interior_table.png` is also produced
-(the script asks for 256 spp).
+Renders: `./scripts/render_demos.sh ./bob demos/out`. Two 1280×960 launch hero stills rendered by
+the Blood binary are in `demos/hero/` (`studio_product_1280.png`, `gear_train_1280.png`).
+`interior_table.pipe` asks for 256 spp and takes ~20 min single-threaded; it was left rendering.

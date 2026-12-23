@@ -50,6 +50,7 @@ parity, same pictures.
 ## Assets
 
 - `demos/out/*.png` — 14 stills rendered by the Blood binary (640×480 etc.).
+- `demos/hero/studio_product_1280.png`, `demos/hero/gear_train_1280.png` — 1280×960 hero stills.
 - `demos/ref/*.png` — the same scenes rendered by original Bob (for side-by-side / diff proof).
 - `bench/BENCHMARKS.md`, `bench/results.json` — the benchmark table.
 - `docs/LAUNCH.md` — this file. `README.md` — the repo front page.
